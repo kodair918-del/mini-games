@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>遊ぶ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="player">
+  <div class="bar"><a href="./">← 一覧</a><h2 id="title"></h2><span class="desc" id="controls" style="margin:0"></span><button id="full">全画面</button></div>
+  <iframe id="frame" allow="fullscreen; gamepad; autoplay"></iframe>
+</div>
+<script src="games.js"></script>
+<script>
+const g = GAMES.find(g => g.slug === new URLSearchParams(location.search).get("g") && g.ready);
+const frame = document.getElementById("frame");
+if (!g) location.replace("./");
+else {
+  document.title = document.getElementById("title").textContent = g.title;
+  document.getElementById("controls").textContent = g.controls;
+  frame.src = g.type === "godot" ? "godot.html?g=" + g.slug : "games/" + g.slug + "/";
+  frame.onload = () => frame.contentWindow.focus();
+}
+document.getElementById("full").onclick = () => { frame.requestFullscreen?.(); frame.focus(); };
+</script>
+</body>
+</html>

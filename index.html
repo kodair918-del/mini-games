@@ -2,32 +2,34 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ミニゲーム置き場</title>
-<style>
-  body { margin:0; background:#0e0f12; color:#e8e6e1; font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; }
-  main { max-width:720px; margin:0 auto; padding:32px 16px 48px; }
-  h1 { font-size:26px; margin:0 0 20px; }
-  a { display:block; padding:16px; margin-bottom:10px; background:#181a20; border:1px solid #2a2d36; border-radius:14px; color:inherit; text-decoration:none; }
-  p, .sub { color:#8b8f99; font-size:14px; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <h1>ミニゲーム置き場</h1>
-  <div id="list"></div>
-</main>
+<header>
+  <h1>遊技室</h1>
+  <nav id="filter"><button data-f="" class="on">すべて</button><button data-f="godot">Godot</button><button data-f="html">HTML</button></nav>
+</header>
+<main><div class="grid" id="grid"></div></main>
+<script src="games.js"></script>
 <script>
-// ゲームを足す: フォルダーを置いて、ここに 1 行 { path: "名前/", name: "題名", sub: "説明" }
-const GAMES = [
-];
-const list = document.getElementById("list");
-if (!GAMES.length) list.innerHTML = "<p>まだゲームはありません</p>";
-for (const g of GAMES) {
-  const a = document.createElement("a"), n = document.createElement("div"), s = document.createElement("div");
-  a.href = g.path; n.textContent = g.name; s.textContent = g.sub || ""; s.className = "sub";
-  a.append(n, s); list.appendChild(a);
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+function render(f) {
+  $("grid").replaceChildren(...GAMES.filter(g => !f || g.type === f).map(g => {
+    const card = el(g.ready ? "a" : "div", "card" + (g.ready ? "" : " wait"));
+    if (g.ready) card.href = "play.html?g=" + g.slug;
+    const thumb = el("div", "thumb", g.thumb ? "" : g.title[0]);
+    if (g.thumb) { const i = el("img"); i.src = g.thumb; i.alt = ""; i.loading = "lazy"; thumb.append(i); }
+    const body = el("div", "body");
+    body.append(el("h2", "", g.title), el("p", "desc", g.desc), el("span", "tag", g.type + (g.ready ? "" : " ・ 準備中")));
+    card.append(thumb, body);
+    return card;
+  }));
 }
+$("filter").onclick = e => { if (e.target.dataset.f === undefined) return; for (const b of $("filter").children) b.classList.toggle("on", b === e.target); render(e.target.dataset.f); };
+render("");
 </script>
 </body>
 </html>

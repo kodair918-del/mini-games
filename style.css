@@ -1,0 +1,25 @@
+/* 墨: 黒地・明朝・くすんだ金 */
+:root { --bg:#0b0b0c; --card:#121214; --line:#26252a; --fg:#ece8df; --dim:#8a857a; --acc:#c6a76a; --head:"Yu Mincho","Hiragino Mincho ProN",serif; --r:2px; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; }
+a { color:inherit; text-decoration:none; }
+header, main { max-width:1080px; margin:0 auto; padding:0 20px; }
+header { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; padding-top:48px; padding-bottom:20px; border-bottom:1px solid var(--line); }
+h1 { font-family:var(--head); font-weight:500; font-size:34px; letter-spacing:.14em; margin:0; }
+nav button { background:none; border:0; border-bottom:1px solid transparent; color:var(--dim); font:inherit; font-size:13px; letter-spacing:.1em; padding:6px 10px; cursor:pointer; }
+nav button.on { color:var(--fg); border-color:var(--acc); }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:24px; padding-top:28px; padding-bottom:80px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; transition:transform .25s, border-color .25s; }
+a.card:hover { transform:translateY(-3px); border-color:var(--acc); }
+.card.wait { opacity:.55; }
+.thumb { aspect-ratio:16/10; display:flex; align-items:center; justify-content:center; overflow:hidden; border-bottom:1px solid var(--line); font-family:var(--head); font-size:56px; color:var(--acc); }
+.thumb img { width:100%; height:100%; object-fit:cover; }
+.body { padding:14px 16px 16px; }
+h2 { font-family:var(--head); font-weight:500; font-size:19px; letter-spacing:.06em; margin:0 0 6px; }
+.desc { font-size:13px; line-height:1.7; color:var(--dim); margin:0 0 10px; }
+.tag { font-size:11px; letter-spacing:.18em; color:var(--acc); text-transform:uppercase; }
+.player { display:flex; flex-direction:column; height:100dvh; }
+.bar { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); }
+.bar h2 { margin:0; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bar button { background:none; border:1px solid var(--line); color:var(--fg); border-radius:var(--r); padding:6px 12px; cursor:pointer; }
+.player iframe { flex:1; border:0; width:100%; background:#000; }

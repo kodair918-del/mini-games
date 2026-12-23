@@ -1,0 +1,7 @@
+{
+ "title": "FPS PvE",
+ "desc": "協力型シューターの試作",
+ "controls": "キーボードとマウス",
+ "added": "2026-12-23",
+ "godot": "GodotProjects/FPS_PVE_M0"
+}

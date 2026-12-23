@@ -1,0 +1,7 @@
+{
+ "title": "タンクバトル50",
+ "desc": "戦車で撃ち合う",
+ "controls": "キーボード",
+ "added": "2026-12-23",
+ "godot": "GodotProjects/tank_battle"
+}

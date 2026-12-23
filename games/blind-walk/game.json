@@ -1,0 +1,7 @@
+{
+ "title": "音で歩く 3D",
+ "desc": "見ないで歩く",
+ "controls": "キーボード",
+ "added": "2026-12-23",
+ "godot": "blind_walk_3d"
+}
