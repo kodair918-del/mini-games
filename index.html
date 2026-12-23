@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ミニゲーム置き場</title>
+<style>
+  body { margin:0; background:#0e0f12; color:#e8e6e1; font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:32px 16px 48px; }
+  h1 { font-size:26px; margin:0 0 20px; }
+  a { display:block; padding:16px; margin-bottom:10px; background:#181a20; border:1px solid #2a2d36; border-radius:14px; color:inherit; text-decoration:none; }
+  p, .sub { color:#8b8f99; font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ミニゲーム置き場</h1>
+  <div id="list"></div>
+</main>
+<script>
+// ゲームを足す: フォルダーを置いて、ここに 1 行 { path: "名前/", name: "題名", sub: "説明" }
+const GAMES = [
+];
+const list = document.getElementById("list");
+if (!GAMES.length) list.innerHTML = "<p>まだゲームはありません</p>";
+for (const g of GAMES) {
+  const a = document.createElement("a"), n = document.createElement("div"), s = document.createElement("div");
+  a.href = g.path; n.textContent = g.name; s.textContent = g.sub || ""; s.className = "sub";
+  a.append(n, s); list.appendChild(a);
+}
+</script>
+</body>
+</html>
