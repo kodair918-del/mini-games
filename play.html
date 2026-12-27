@@ -22,7 +22,11 @@ else {
   frame.src = g.type === "godot" ? "godot.html?g=" + g.slug : "games/" + g.slug + "/";
   frame.onload = () => frame.contentWindow.focus();
 }
-document.getElementById("full").onclick = () => { frame.requestFullscreen?.(); frame.focus(); };
+// iPhone には全画面の機能が無い。その時は、上のバーの無いページをそのまま開く
+document.getElementById("full").onclick = async () => {
+  try { await frame.requestFullscreen(); frame.focus(); }
+  catch { location.href = frame.src + "#full"; }
+};
 </script>
 </body>
 </html>
