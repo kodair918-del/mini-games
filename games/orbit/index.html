@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Orbit Without Us</title>
+<!-- 一覧のバーを通さず直接開ける。ホーム画面に追加すると、ブラウザの枠も消える (iPhone には全画面の機能が無いため) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Orbit">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#ccc;font:14px system-ui;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{display:block;outline:0}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="msg">読み込み中…</div>
+<script src="../../engine/godot.js"></script>
+<script>
+// エンジンはほかの Godot 作品と同じ物を使う (4.7.2)
+const msg = document.getElementById("msg"), exe = "../../engine/godot";
+new Engine({ canvas: document.getElementById("canvas"), canvasResizePolicy: 2, focusCanvas: true,
+  onProgress: (c, t) => { if (t) msg.textContent = "読み込み中… " + Math.min(100, Math.floor(c / t * 100)) + "%"; } })
+  .startGame({ executable: exe, mainPack: "game.pck", fileSizes: { [exe + ".wasm"]: 39514754, "game.pck": 4113444 } })
+  .then(() => msg.remove(), e => { msg.textContent = "起動できませんでした: " + e.message; });
+</script>
+</body>
+</html>

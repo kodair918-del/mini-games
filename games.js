@@ -1,6 +1,16 @@
 // build.py が作る。手で直さない
 const GAMES = [
  {
+  "slug": "orbit",
+  "title": "Orbit Without Us",
+  "desc": "ロケットを組み立てて打ち上げ、軌道や別の星へ",
+  "type": "html",
+  "controls": "スマホは指、PC はキーボードとマウス",
+  "added": "2026-12-28",
+  "thumb": "games/orbit/thumb.png",
+  "ready": true
+ },
+ {
   "slug": "blind-city",
   "title": "白杖で歩く 渋谷",
   "desc": "音を頼りに街を歩く（地図 © OpenStreetMap contributors）",
