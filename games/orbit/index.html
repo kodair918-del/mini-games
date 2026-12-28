@@ -29,6 +29,8 @@ canvas{display:block;outline:0}
 <script>
 // エンジンはほかの Godot 作品と同じ物を使う (4.7.2)
 const msg = document.getElementById("msg"), exe = "../../engine/godot";
+// iPhone は 1 点を 3×3 で描くので量が多い。2×2 までにすると半分以下になり、見た目はほとんど変わらない
+if (devicePixelRatio > 2) try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => 2 }); } catch {}
 // iPhone のブラウザで直接開いた時だけ、読み込みの間に全画面のやり方を出す。「全画面」を押して来た時は、触るまで残す
 const tip = document.getElementById("tip"), asked = location.hash === "#full";
 const app = navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
@@ -40,7 +42,7 @@ function started() {
 }
 new Engine({ canvas: document.getElementById("canvas"), canvasResizePolicy: 2, focusCanvas: true,
   onProgress: (c, t) => { if (t) msg.textContent = "読み込み中… " + Math.min(100, Math.floor(c / t * 100)) + "%"; } })
-  .startGame({ executable: exe, mainPack: "game.pck", fileSizes: { [exe + ".wasm"]: 39514754, "game.pck": 4113572 } })
+  .startGame({ executable: exe, mainPack: "game.pck", fileSizes: { [exe + ".wasm"]: 39514754, "game.pck": 4117924 } })
   .then(started, e => { msg.textContent = "起動できませんでした: " + e.message; });
 </script>
 </body>
