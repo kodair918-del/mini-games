@@ -217,7 +217,9 @@ function fileChart(an, hard) {
 
 // ---- 音 ----
 let ac, out, noise, bus;
-function audio() {
+// fresh: 作り直す。iPhone はアプリを切り替えた後などに、音の時計が止まったまま戻らないことがある
+function audio(fresh) {
+  if (ac && (fresh || ac.state === "closed")) { ac.close().catch(() => {}); ac = bus = null; }
   if (!ac) {
     try { navigator.audioSession.type = "playback"; } catch {}      // iPhone の消音スイッチでも鳴るように
     ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -257,11 +259,10 @@ function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidde
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
 function start(song, hard) {
-  audio();
-  if (bus) bus.disconnect();
+  audio(true);
   bus = ac.createGain(); bus.connect(out);
   const c = song.an ? fileChart(song.an, hard) : chart(song, hard);
-  P = { song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
+  P = { still: 0, clock: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   if (song.an) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
@@ -431,6 +432,9 @@ function draw(ms) {
   requestAnimationFrame(draw);
 }
 function play(dt) {
+  // 音の時計が 1 秒進まなければ、触ってもらって作り直す
+  P.still = ac.currentTime === P.clock ? P.still + dt : 0; P.clock = ac.currentTime;
+  if (P.still > 1) text("音が止まりました。画面をタップ", W / 2, H * 0.5, 16, "#fff", 700);
   const ly = lineY(), t = now(), ahead = 1.5, N = P.c.notes, Y = n => ly - (n.t - t) / ahead * ly;
   g.globalCompositeOperation = "lighter";
   g.globalAlpha = 0.08 + 0.18 * glow; orb(W / 2, ly, W * 0.8, P.b);
@@ -480,7 +484,10 @@ function play(dt) {
 const at = e => ({ x: e.clientX, y: e.clientY });
 addEventListener("pointerdown", e => { if (ac) ac.resume(); touches.set(e.pointerId, at(e)); });
 addEventListener("pointermove", e => { if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e)); });
-addEventListener("pointerup", e => touches.delete(e.pointerId));
+addEventListener("pointerup", e => {
+  touches.delete(e.pointerId);
+  if (state === "play" && P.still > 1 && e.target !== $("x")) start(P.song, P.hard);      // 指を離した時なら、iPhone も音を出させてくれる
+});
 addEventListener("pointercancel", e => touches.delete(e.pointerId));
 addEventListener("contextmenu", e => e.preventDefault());
 document.addEventListener("visibilitychange", () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
