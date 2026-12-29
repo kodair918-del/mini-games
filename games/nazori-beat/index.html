@@ -29,6 +29,15 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
 #pick{width:100%;background:none;text-align:left;display:block}
 #pick .head{margin:0}
 #mine .row{margin-top:14px}
+a{color:#9fe8ff}
+#credit{font-size:11px;color:rgba(255,255,255,.55);margin-top:10px;text-align:center}
+#find{display:flex;gap:8px}
+#q{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 14px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
+#find .pill{flex:none;padding:10px 16px}
+#list button{display:block;width:100%;background:none;text-align:left;padding:11px 2px;border-bottom:1px solid rgba(255,255,255,.09)}
+#list button:last-child{border-bottom:0}
+#list button div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list button:disabled{opacity:.4}
 #msg{font-size:12px;color:#ffb4c8;text-align:center;min-height:1.5em}
 .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:14px}
 .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#7df3ff,#ff7ac3)}
@@ -51,9 +60,14 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
     <button id="pick"><div class="head"><div class="disc"></div><div style="min-width:0"><div class="name" id="fname">自分の曲で遊ぶ</div><div class="sub" id="fsub">曲のファイルを選ぶと、光を自動で作る</div></div></div></button>
     <div class="bar" id="prog" hidden><i></i></div>
     <div class="row" id="mrow" hidden></div>
+    <p id="credit" hidden></p>
+  </section>
+  <p id="msg"></p>
+  <section class="card">
+    <form id="find" action="."><input id="q" type="search" enterkeyhint="search" placeholder="曲を探す（英語が見つかりやすい）" autocomplete="off"><button class="pill">探す</button></form>
+    <div id="list"></div>
   </section>
   <div id="songs"></div>
-  <p id="msg"></p>
   <input id="file" type="file" accept="audio/*,video/mp4,.mp3,.m4a,.wav,.aac" hidden>
 </main>
 <main id="result" class="screen" hidden>
@@ -172,7 +186,7 @@ async function analyse(buf, progress) {
   return { peaks, loud, per: rate / HOP, end: buf.duration };
 }
 function fileChart(an, hard) {
-  const gap = hard ? 0.2 : 0.42, picked = [];
+  const gap = hard ? 0.2 : 0.55, picked = [];
   for (const p of [...an.peaks].sort((a, b) => b.power - a.power))      // 強い音から順に、近すぎない物を取る
     if (p.t > 0.3 && p.t < an.end - 0.2 && picked.every(q => Math.abs(q.t - p.t) >= gap)) picked.push(p);
   picked.sort((a, b) => a.t - b.t);
@@ -325,29 +339,71 @@ function menu() {
   if (mine) pills($("mrow"), mine);
   show("menu");
 }
-$("pick").onclick = () => { audio(); $("file").click(); };
-$("file").onchange = async () => {
-  const f = $("file").files[0];
-  $("file").value = "";
-  if (!f) return;
+// 曲を読み込んで解析する。get は曲のデータを返す。credit は配っている曲の作者とページ
+let busy = false;
+async function load(name, key, get, credit) {
+  if (busy) return;
+  busy = true; audio();
   const bar = $("prog"), fill = bar.firstChild;
-  mine = null; $("mrow").hidden = true; $("msg").textContent = ""; bar.hidden = false; fill.style.width = "0";
-  $("fname").textContent = f.name.replace(/\.[^.]+$/, ""); $("fsub").textContent = "曲を聞き取っています…"; $("pick").disabled = true;
+  mine = null; $("mrow").hidden = true; $("credit").hidden = true; $("msg").textContent = ""; bar.hidden = false; fill.style.width = "0";
+  $("fname").textContent = name; $("fsub").textContent = credit ? "曲を受け取っています…" : "曲を聞き取っています…";
+  $("pick").disabled = true; for (const b of $("list").children) b.disabled = true;
+  $("menu").scrollTo({ top: 0, behavior: "smooth" });
   try {
-    const data = await f.arrayBuffer();
+    const data = await get();
+    $("fsub").textContent = "曲を聞き取っています…";
     const buffer = await new Promise((ok, no) => ac.decodeAudioData(data, ok, no));
     if (buffer.duration > 600) throw new Error("10 分より短い曲にしてください");
     const an = await analyse(buffer, p => fill.style.width = p * 100 + "%");
     if (an.peaks.length < 8) throw new Error("音の区切りが見つかりませんでした");
-    mine = { name: $("fname").textContent, key: "f:" + f.name + ":" + f.size, buffer, an };
-    $("fsub").textContent = "準備できた（タップで曲を変える）";
+    mine = { name: credit ? name + " / " + credit.artist : name, key, buffer, an };
+    $("fsub").textContent = credit ? credit.artist : "準備できた";
+    if (credit) {
+      const link = (href, label) => { const e = document.createElement("a"); e.href = href; e.target = "_blank"; e.rel = "noopener"; e.textContent = label; return e; };
+      $("credit").replaceChildren("♪ ", link(credit.page, "Jamendo の曲のページ"), "　", link(credit.license, "ライセンス"));
+      $("credit").hidden = false;
+    }
     pills($("mrow"), mine); $("mrow").hidden = false;
   } catch (e) {
     $("fname").textContent = "自分の曲で遊ぶ"; $("fsub").textContent = "曲のファイルを選ぶと、光を自動で作る";
-    $("msg").textContent = e instanceof Error && /[ぁ-ん]/.test(e.message) ? e.message : "このファイルは読めませんでした。mp3 か m4a を選んでください";
+    $("msg").textContent = e instanceof Error && /[ぁ-ん]/.test(e.message) ? e.message : "この曲は読めませんでした。別の曲を試してください";
   }
-  bar.hidden = true; $("pick").disabled = false;
+  bar.hidden = true; $("pick").disabled = false; for (const b of $("list").children) b.disabled = false;
+  busy = false;
+}
+$("pick").onclick = () => { audio(); $("file").click(); };
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  $("file").value = "";
+  if (f) load(f.name.replace(/\.[^.]+$/, ""), "f:" + f.name + ":" + f.size, () => f.arrayBuffer());
 };
+
+// ---- Jamendo の曲を探す ----
+// 改変を許さない曲 (ND) は出さない
+const JAMENDO = "https://api.jamendo.com/v3.0/tracks/?client_id=7842fb0f&format=json&limit=15&audioformat=mp31&durationbetween=30_600&ccnd=false";
+let asked = 0;
+const note = s => { const e = document.createElement("p"); e.className = "sub"; e.style.marginTop = "12px"; e.textContent = s; $("list").replaceChildren(e); };
+async function search(q) {
+  const mineNo = ++asked;
+  note("探しています…");
+  try {
+    const res = await fetch(JAMENDO + (q ? "&search=" + encodeURIComponent(q) : "&order=popularity_week"));
+    const d = await res.json();
+    if (mineNo !== asked) return;
+    if (d.headers.status !== "success") throw new Error(d.headers.error_message);
+    if (!d.results.length) return note("見つかりませんでした。英語や、ジャンル名（rock、piano など）を試してください");
+    $("list").replaceChildren(...d.results.map(t => {
+      const b = document.createElement("button"), n = document.createElement("div"), a = document.createElement("div");
+      n.textContent = t.name; a.className = "sub";
+      a.textContent = t.artist_name + "　" + Math.floor(t.duration / 60) + ":" + String(t.duration % 60).padStart(2, "0");
+      b.type = "button"; b.append(n, a); b.disabled = busy;
+      b.onclick = () => load(t.name, "j:" + t.id, async () => { const r = await fetch(t.audio); if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); },
+        { artist: t.artist_name, page: t.shareurl, license: t.license_ccurl });
+      return b;
+    }));
+  } catch { if (mineNo === asked) note("つながりませんでした。電波を確かめて、もう一度押してください"); }
+}
+$("find").onsubmit = e => { e.preventDefault(); $("q").blur(); search($("q").value.trim()); };
 $("again").onclick = () => start(P.song, P.hard);
 $("back").onclick = quit;
 $("x").onclick = quit;
