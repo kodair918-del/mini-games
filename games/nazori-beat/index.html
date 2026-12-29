@@ -140,6 +140,33 @@ function chart(song, hard) {
 
 // ---- 4 列の譜面。上で作った並び (高さは x、伸ばす音は帯の点) を、タップ・長押し・隣へのスライドにする ----
 const laneOf = x => Math.min(3, Math.max(0, Math.floor((x - 0.08) / 0.84 * 4)));
+// 長押し「なし」の時の難しさ: 伸びる音の所は連打に、強い音は 2 つ同時押しに
+function harder(out, big, level, beat, least) {
+  const hard = level >= 0.5, gap = Math.max(0.17, beat / 2), room = hard ? Math.max(0.22, beat * 0.45) : Math.max(0.35, beat * 0.9);
+  const note = (t, lane) => ({ t, end: t, lane, to: lane, type: "tap", flick: null, state: 0 });
+  const extra = [], sustain = new Map(big.map(n => [n.t, n])), rolled = new Set();
+  out.forEach((o, i) => {      // 連打: 伸びている間、半拍ごとに隣と交互に
+    const n = sustain.get(o.t), until = Math.min(o.t + (n?.sus || 0), out[i + 1] ? out[i + 1].t - gap : -9);
+    if (!n || n.sus < least) return;
+    const side = o.lane < 3 ? o.lane + 1 : 2;
+    for (let k = 1; k <= (hard ? 3 : 1) && o.t + k * gap <= until + 0.02; k++) {
+      extra.push(note(o.t + k * gap, k % 2 ? side : o.lane));
+      if (o.type === "slide") { o.type = "tap"; o.to = o.lane; o.flick = null; }
+      rolled.add(o);
+    }
+  });
+  let last = -9;
+  out.forEach((o, i) => {      // 同時押し: 2 つ離れた列にもう 1 つ。両手で叩ける余裕がある所だけ
+    const n = sustain.get(o.t);
+    if (!n?.accent && i % (hard ? 9 : 16) !== 4) return;
+    if (rolled.has(o) || o.t - last < (hard ? 1.1 : 2.4) || (out[i - 1] && o.t - out[i - 1].t < room) || (out[i + 1] && out[i + 1].t - o.t < room)) return;
+    last = o.t; o.type = "tap"; o.to = o.lane; o.flick = null;
+    const second = note(o.t, o.lane < 2 ? o.lane + 2 : o.lane - 2);
+    second.pair = o; extra.push(second);
+  });
+  return [...out, ...extra].sort((a, b) => a.t - b.t);
+}
+
 // 長押しのオンオフ。覚えておく
 let holdOn = true;
 try { holdOn = localStorage.getItem("nazori/hold") !== "off"; } catch {}
@@ -181,6 +208,7 @@ function lanes(list, level, beat) {
     if (o.type === "hold") holdEnd = o.end;
     out.push(o);
   }
+  if (!holdOn) return harder(out, big, level, beat, least);
   for (let i = 1; i < out.length; i++) if (out[i - 1].type === "hold" && out[i].t - out[i - 1].end < 0.4) out[i].chain = out[i - 1];
   return out;
 }
@@ -883,6 +911,11 @@ function play(dt) {
     g.beginPath(); g.moveTo(x, cy + d * 14); g.lineTo(x - 18, cy - d * 10); g.lineTo(x + 18, cy - d * 10); g.closePath(); g.fill(); g.stroke();
   };
   const colors = { tap: P.a, hold: "#6dffb0", slide: "#ff86c8" };
+  for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {      // 同時押しは線で結ぶ
+    const n = N[i];
+    if (!n.pair || n.state || n.pair.state) continue;
+    g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 4; g.beginPath(); g.moveTo(laneX(n.pair.lane), Y(n.t)); g.lineTo(laneX(n.lane), Y(n.t)); g.stroke();
+  }
   for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {
     const n = N[i];
     if (n.state === 2) continue;
