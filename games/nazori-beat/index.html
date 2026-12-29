@@ -554,10 +554,10 @@ function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidde
 // keep: 音の仕組みを作り直さない (無限モードで次の曲へ行く時。触っていないと iPhone は新しい音を出せない)
 // ---- 反射モード: 歪な通路を正方形が跳ねていく。壁に当たる瞬間にタップ ----
 const BOX = 24, SPEED_B = 230;      // 正方形の大きさ、縦横それぞれの速さ
-// どの音で跳ねるかは毎回少し変わる。長く伸びる音と、一つに聞こえるほど速い音は、せまい通路 (長押し)
+// どの音で跳ねるかは毎回同じ (覚えられる)。変わるのは通路の形だけ。長く伸びる音と、一つに聞こえるほど速い音は、せまい通路 (長押し)
 function bounceNotes(c, hard, beat) {
   const all = [...c.notes].sort((a, b) => a.t - b.t), least = Math.max(0.55, 1.4 * beat);
-  const gap = hard ? Math.max(0.2, beat * 0.5) : Math.max(0.36, beat * 0.95), holds = [];
+  const gap = hard ? Math.max(0.14, beat * 0.45) : Math.max(0.3, beat * 0.9), holds = [];      // 列がない分、数は多め
   const hold = (t, end) => { if (end - t >= 0.3 && !holds.some(h => t < h.end + 0.4 && end > h.t - 0.4)) holds.push({ t, end }); };
   for (let i = 0, j; i < all.length; i = j) {      // 速い音の固まり
     for (j = i + 1; j < all.length && all[j].t - all[j - 1].t < 0.13; j++);
@@ -565,9 +565,8 @@ function bounceNotes(c, hard, beat) {
   }
   const big = all.filter(n => n.big);
   big.forEach((n, i) => { if ((n.sus || 0) >= least) hold(n.t, Math.min(n.t + n.sus, big[i + 1] ? big[i + 1].t - gap : n.t + n.sus)); });
-  const picked = [...holds], order = all.map(n => [n, (n.big ? 1 : 0) + (n.accent ? 0.5 : 0) + Math.random() * 1.1]).sort((a, b) => b[1] - a[1]);
+  const picked = [...holds], order = all.map(n => [n, (n.big ? 1 : 0) + (n.accent ? 0.5 : 0)]).sort((a, b) => b[1] - a[1]);
   for (const [n] of order) {
-    if (!n.accent && Math.random() < 0.15) continue;
     if (picked.some(q => n.t > q.t - gap && n.t < (q.end || q.t) + gap)) continue;
     picked.push({ t: n.t });
   }
@@ -576,15 +575,16 @@ function bounceNotes(c, hard, beat) {
 // 通路を作る。斜め 45 度で進み、下へ進む区間は左右の壁、横へ進む区間は天井と床で跳ね返る
 function buildCourse(notes) {
   const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), pieces = [];
-  let x = 0, y = 0, vx = Math.random() < 0.5 ? 1 : -1, vy = 1, dir = "d", left = rand(6, 11), side = vx;
+  let x = 0, y = 0, vx = Math.random() < 0.5 ? 1 : -1, vy = 1, dir = "d", left = rand(3, 6), side = vx, pace = 1;
   let t = Math.min(-2.5, (notes[0]?.t ?? 0) - 1.5);
   const move = (to, dx, dy, n) => { const d = to - t; if (d <= 0) return; const q = { a: t, b: to, x0: x, y0: y, x1: x + dx * d, y1: y + dy * d, hold: !!n, n }; pieces.push(q); x = q.x1; y = q.y1; t = to; };
   for (const n of notes) {
-    move(n.t, vx * SPEED_B, vy * SPEED_B);
+    move(n.t, vx * SPEED_B * pace, vy * SPEED_B * pace);
+    pace = [0.65, 0.85, 1, 1.25, 1.5][rand(0, 4)];      // 次の区間の長さを変えて、壁をでこぼこにする
     let flip;
     if (--left <= 0 && n.type === "tap") {      // 向きを変える
-      if (dir === "d") { side = -side; dir = side > 0 ? "r" : "l"; flip = vx === side ? "y" : "x"; left = rand(5, 8); }
-      else { dir = "d"; flip = vy < 0 ? "y" : "x"; left = rand(7, 13); }
+      if (dir === "d") { side = -side; dir = side > 0 ? "r" : "l"; flip = vx === side ? "y" : "x"; left = rand(3, 5); }
+      else { dir = "d"; flip = vy < 0 ? "y" : "x"; left = rand(4, 7); }
     } else flip = dir === "d" ? "x" : "y";
     n.wall = { x, y, axis: flip, side: flip === "x" ? vx : vy };
     if (flip === "x") vx = -vx; else vy = -vy;
@@ -593,7 +593,7 @@ function buildCourse(notes) {
       move(n.end, dir === "d" ? 0 : (dir === "r" ? 1 : -1) * SPEED_B, dir === "d" ? SPEED_B : 0, n);
     }
   }
-  move(t + 6, vx * SPEED_B, vy * SPEED_B);
+  move(t + 6, vx * SPEED_B * pace, vy * SPEED_B * pace);
   return pieces;
 }
 function where(t) {
@@ -769,11 +769,12 @@ const release = (n, ok, t) => { if (!n.released) { n.released = true; count(ok ?
 function down(f) {      // 指が触れた
   const t = now(), l = f.x / (W / 4);
   if (P.bounce) {      // 反射モードは、画面のどこでもいい
+    for (const h of P.notes) if (h.state === 1 && t <= h.end + 0.1) h.last = t;
     const n = P.notes.find((q, i) => i >= P.next && !q.state && Math.abs(q.t - t) <= GOOD);
     if (!n) return;
     n.res = true; count(Math.abs(n.t - t) < PERFECT ? "PERFECT" : "GOOD", t, 0);
     if (n.type !== "hold") { n.state = 2; return; }
-    n.state = 1; f.note = n; return;
+    n.state = 1; n.last = t; f.note = n; return;
   }
   let hit = null, far = Infinity;
   for (let i = P.next; i < P.notes.length && P.notes[i].t - t <= GOOD; i++) {
@@ -842,6 +843,10 @@ function up(f) {
   const n = f.note;
   if (!n || n.state !== 1) return;
   const t = now();
+  if (P.bounce) {      // 途中で離しても、連打していれば通れる (通路の終わりで判定)。終わり際に離したら成功
+    if (t >= n.end - 0.18) { release(n, true, t); n.state = 2; }
+    return;
+  }
   move(f);
   if (n.state !== 1) return;
   if (n.type === "hold") release(n, t >= n.end - 0.18, t);      // 早く離したら失敗
@@ -866,7 +871,7 @@ function update() {
     if (f) move(f);
     if (n.state !== 1) continue;
     if (n.type === "hold") {
-      if (t >= n.end) { release(n, !!f, t); if (!n.flick || !f) n.state = 2; }
+      if (t >= n.end) { release(n, P.bounce ? touches.size > 0 || t - n.last <= 0.35 : !!f, t); if (!n.flick || !f) n.state = 2; }
       if (t > n.end + 0.28) n.state = 2;
     } else if (t > n.t + 0.35) n.state = 2;      // 払わなかった。そのまま消える
   }
