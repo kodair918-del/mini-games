@@ -8,7 +8,6 @@
 </head>
 <body>
 <div class="player">
-  <div class="bar"><a href="./">← 一覧</a><h2 id="title"></h2><span class="desc" id="controls" style="margin:0"></span><button id="full">全画面</button></div>
   <iframe id="frame" allow="fullscreen; gamepad; autoplay"></iframe>
 </div>
 <script src="games.js"></script>
@@ -17,16 +16,25 @@ const g = GAMES.find(g => g.slug === new URLSearchParams(location.search).get("g
 const frame = document.getElementById("frame");
 if (!g) location.replace("./");
 else {
-  document.title = document.getElementById("title").textContent = g.title;
-  document.getElementById("controls").textContent = g.controls;
+  document.title = g.title;
   frame.src = g.type === "godot" ? "godot.html?g=" + g.slug : "games/" + g.slug + "/";
-  frame.onload = () => frame.contentWindow.focus();
+  frame.onload = () => { frame.contentWindow.focus(); watch(frame.contentWindow); };
 }
-// iPhone には全画面の機能が無い。その時は、上のバーの無いページをそのまま開く
-document.getElementById("full").onclick = async () => {
-  try { await frame.requestFullscreen(); frame.focus(); }
-  catch { location.href = frame.src + "#full"; }
-};
+// 上のバーは無い。一覧へ戻るには、画面の右上を 5 秒長押しする。
+// ゲームのボタンが右上にあっても押せるように、上に何も重ねず、中の指の動きを見るだけにする
+function watch(win) {
+  let timer, id, x, y;
+  const stop = e => { if (!e || e.pointerId === id) clearTimeout(timer); };
+  win.addEventListener("pointerdown", e => {
+    if (e.clientX < win.innerWidth - 80 || e.clientY > 80) return;
+    stop();
+    ({ pointerId: id, clientX: x, clientY: y } = e);
+    timer = setTimeout(() => location.href = "./", 5000);
+  }, true);
+  win.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 30) stop(e); }, true);
+  win.addEventListener("pointerup", stop, true);
+  win.addEventListener("pointercancel", stop, true);
+}
 </script>
 </body>
 </html>
