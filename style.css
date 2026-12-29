@@ -19,7 +19,7 @@ h2 { font-family:var(--head); font-weight:500; font-size:19px; letter-spacing:.0
 .desc { font-size:13px; line-height:1.7; color:var(--dim); margin:0 0 10px; }
 .tag { font-size:11px; letter-spacing:.18em; color:var(--acc); text-transform:uppercase; }
 .player { display:flex; flex-direction:column; height:100dvh; }
-.bar { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); }
+.bar { display:flex; align-items:center; gap:16px; padding:10px 16px; }
 .bar h2 { margin:0; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bar button { background:none; border:1px solid var(--line); color:var(--fg); border-radius:var(--r); padding:6px 12px; cursor:pointer; }
 .player iframe { flex:1; border:0; width:100%; background:#000; }
