@@ -1,7 +1,8 @@
 {
- "title": "太陽系",
- "desc": "惑星をめぐって眺める",
- "controls": "キーボードとマウス",
- "added": "2026-12-23",
- "godot": "GodotProjects/solar_system_app"
+  "title": "太陽系",
+  "desc": "惑星をめぐって眺める",
+  "controls": "キーボードとマウス",
+  "added": "2026-12-23",
+  "godot": "GodotProjects/solar_system_app",
+  "shelf": true
 }

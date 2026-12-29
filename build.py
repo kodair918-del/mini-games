@@ -87,7 +87,7 @@ def build(only):
             export(slug, meta)
         ready = (f.parent / ("game.pck" if kind == "godot" else "index.html")).exists()
         thumb = next((f"games/{slug}/{t.name}" for t in f.parent.glob("thumb.*")), "")
-        items.append({"slug": slug, "title": meta["title"], "desc": meta.get("desc", ""), "type": kind,
+        items.append({"shelf": bool(meta.get("shelf")), "slug": slug, "title": meta["title"], "desc": meta.get("desc", ""), "type": kind,
                       "controls": meta.get("controls", ""), "added": meta.get("added", ""), "thumb": thumb, "ready": ready})
     items.sort(key=lambda i: i["added"], reverse=True)  # 新しい順
     items.sort(key=lambda i: not i["ready"])

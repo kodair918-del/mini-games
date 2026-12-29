@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>倉庫 - 遊戯室</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="style.css">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="遊戯室">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });</script>
+</head>
+<body data-shelf="soko">
+<header>
+  <h1>倉庫</h1>
+  <nav id="filter"><button data-f="" class="on">すべて</button><button data-f="godot">Godot</button><button data-f="html">HTML</button></nav>
+</header>
+<main><div class="grid" id="grid"></div></main>
+<script src="games.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const SHOWN = GAMES.filter(g => !!g.shelf === (document.body.dataset.shelf === "soko"));
+$("filter").hidden = new Set(SHOWN.map(g => g.type)).size < 2;
+function render(f) {
+  $("grid").replaceChildren(...SHOWN.filter(g => !f || g.type === f).map(g => {
+    const card = el(g.ready ? "a" : "div", "card" + (g.ready ? "" : " wait"));
+    if (g.ready) card.href = "play.html?g=" + g.slug;
+    const thumb = el("div", "thumb", g.thumb ? "" : g.title[0]);
+    if (g.thumb) { const i = el("img"); i.src = g.thumb; i.alt = ""; i.loading = "lazy"; thumb.append(i); }
+    const body = el("div", "body");
+    body.append(el("h2", "", g.title), el("p", "desc", g.desc), el("span", "tag", g.type + (g.ready ? "" : " ・ 準備中")));
+    card.append(thumb, body);
+    return card;
+  }));
+}
+$("filter").onclick = e => { if (e.target.dataset.f === undefined) return; for (const b of $("filter").children) b.classList.toggle("on", b === e.target); render(e.target.dataset.f); };
+render("");
+// ホーム画面から開きっぱなしでも、戻ってきた時に更新があれば読み直す
+const latest = () => Promise.all([location.pathname, "games.js"].map(u => fetch(u, { cache: "no-cache" }).then(r => r.ok ? r.text() : Promise.reject()))).then(t => t.join(""));
+let shown = "";
+latest().then(v => shown = v).catch(() => {});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && shown) latest().then(v => { if (v !== shown) location.reload(); }).catch(() => {}); });
+</script>
+</body>
+</html>

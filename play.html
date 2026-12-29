@@ -24,8 +24,10 @@
 <script>
 const g = GAMES.find(g => g.slug === new URLSearchParams(location.search).get("g") && g.ready);
 const frame = document.getElementById("frame");
+let HOME = "./";
 if (!g) location.replace("./");
 else {
+  if (g.shelf) HOME = "soko.html";
   document.title = g.title;
   frame.src = g.type === "godot" ? "godot.html?g=" + g.slug : "games/" + g.slug + "/";
   frame.onload = () => { frame.contentWindow.focus(); watch(frame.contentWindow); };
@@ -43,7 +45,7 @@ function watch(win) {
     if (e.clientX < win.innerWidth - 80 || e.clientY > 80) return;
     stop();
     ({ pointerId: id, clientX: x, clientY: y } = e);
-    timer = setTimeout(() => location.href = "./", 5000);
+    timer = setTimeout(() => location.href = HOME, 5000);
   }, true);
   win.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 30) stop(e); }, true);
   win.addEventListener("pointerup", stop, true);

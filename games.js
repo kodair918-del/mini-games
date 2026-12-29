@@ -1,6 +1,7 @@
 // build.py が作る。手で直さない
 const GAMES = [
  {
+  "shelf": false,
   "slug": "nazori-beat",
   "title": "なぞりビート",
   "desc": "4 列と反射モードのリズムゲーム",
@@ -11,6 +12,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": false,
   "slug": "orbit",
   "title": "Orbit Without Us",
   "desc": "ロケットを組み立てて打ち上げ、軌道や別の星へ",
@@ -21,6 +23,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "blind-city",
   "title": "白杖で歩く 渋谷",
   "desc": "音を頼りに街を歩く（地図 © OpenStreetMap contributors）",
@@ -31,6 +34,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "blind-walk",
   "title": "音で歩く 3D",
   "desc": "見ないで歩く",
@@ -41,6 +45,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "coin-runner",
   "title": "Coin Runner",
   "desc": "コインを集めて走る",
@@ -51,6 +56,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "fps-pve",
   "title": "FPS PvE",
   "desc": "協力型シューターの試作",
@@ -61,6 +67,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "fuji-climb",
   "title": "富士登山",
   "desc": "3D の地形を登る",
@@ -71,6 +78,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "magic-science",
   "title": "魔法と科学",
   "desc": "制作中の 2D ゲーム",
@@ -81,6 +89,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "minigame-park",
   "title": "ミニゲームパーク",
   "desc": "小さなゲームの詰め合わせ",
@@ -91,6 +100,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "museum",
   "title": "なんでも博物館",
   "desc": "歩いて見て回る",
@@ -101,6 +111,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "pingpong",
   "title": "ピンポン",
   "desc": "2D の卓球",
@@ -111,6 +122,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "pingpong-3d",
   "title": "ピンポン 3D",
   "desc": "3D の卓球",
@@ -121,6 +133,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "plant-dna",
   "title": "植物の DNA",
   "desc": "遺伝子を変えて何が起きるか見つける",
@@ -131,6 +144,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "solar-system",
   "title": "太陽系",
   "desc": "惑星をめぐって眺める",
@@ -141,6 +155,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "tank-battle",
   "title": "タンクバトル50",
   "desc": "戦車で撃ち合う",
@@ -151,6 +166,7 @@ const GAMES = [
   "ready": true
  },
  {
+  "shelf": true,
   "slug": "travel",
   "title": "旅のゲーム",
   "desc": "旅をする試作",

@@ -1,7 +1,8 @@
 {
- "title": "Coin Runner",
- "desc": "コインを集めて走る",
- "controls": "キーボード",
- "added": "2026-12-23",
- "godot": "coin-runner"
+  "title": "Coin Runner",
+  "desc": "コインを集めて走る",
+  "controls": "キーボード",
+  "added": "2026-12-23",
+  "godot": "coin-runner",
+  "shelf": true
 }

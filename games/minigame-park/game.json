@@ -1,7 +1,8 @@
 {
- "title": "ミニゲームパーク",
- "desc": "小さなゲームの詰め合わせ",
- "controls": "キーボードとマウス",
- "added": "2026-12-23",
- "godot": "GodotProjects/minigame_park"
+  "title": "ミニゲームパーク",
+  "desc": "小さなゲームの詰め合わせ",
+  "controls": "キーボードとマウス",
+  "added": "2026-12-23",
+  "godot": "GodotProjects/minigame_park",
+  "shelf": true
 }

@@ -1,7 +1,8 @@
 {
- "title": "旅のゲーム",
- "desc": "旅をする試作",
- "controls": "キーボードとマウス",
- "added": "2026-12-23",
- "godot": "travel_game"
+  "title": "旅のゲーム",
+  "desc": "旅をする試作",
+  "controls": "キーボードとマウス",
+  "added": "2026-12-23",
+  "godot": "travel_game",
+  "shelf": true
 }
