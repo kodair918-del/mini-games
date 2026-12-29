@@ -573,18 +573,17 @@ function bounceNotes(c, hard, beat) {
   return picked.sort((a, b) => a.t - b.t).map(q => ({ t: q.t, end: q.end || q.t, lane: 0, to: 0, type: q.end ? "hold" : "tap", flick: null, state: 0 }));
 }
 // 通路を作る。斜め 45 度で進み、下へ進む区間は左右の壁、横へ進む区間は天井と床で跳ね返る
-function buildCourse(notes) {
+function tryCourse(notes) {
   const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), pieces = [];
-  let x = 0, y = 0, vx = Math.random() < 0.5 ? 1 : -1, vy = 1, dir = "d", left = rand(3, 6), side = vx, pace = 1;
+  let x = 0, y = 0, vx = Math.random() < 0.5 ? 1 : -1, vy = 1, dir = "d", left = rand(2, 4), side = vx;
   let t = Math.min(-2.5, (notes[0]?.t ?? 0) - 1.5);
   const move = (to, dx, dy, n) => { const d = to - t; if (d <= 0) return; const q = { a: t, b: to, x0: x, y0: y, x1: x + dx * d, y1: y + dy * d, hold: !!n, n }; pieces.push(q); x = q.x1; y = q.y1; t = to; };
   for (const n of notes) {
-    move(n.t, vx * SPEED_B * pace, vy * SPEED_B * pace);
-    pace = [0.65, 0.85, 1, 1.25, 1.5][rand(0, 4)];      // 次の区間の長さを変えて、壁をでこぼこにする
+    move(n.t, vx * SPEED_B, vy * SPEED_B);
     let flip;
     if (--left <= 0 && n.type === "tap") {      // 向きを変える
-      if (dir === "d") { side = -side; dir = side > 0 ? "r" : "l"; flip = vx === side ? "y" : "x"; left = rand(3, 5); }
-      else { dir = "d"; flip = vy < 0 ? "y" : "x"; left = rand(4, 7); }
+      if (dir === "d") { side = -side; dir = side > 0 ? "r" : "l"; flip = vx === side ? "y" : "x"; left = rand(2, 4); }
+      else { dir = "d"; flip = vy < 0 ? "y" : "x"; left = rand(3, 5); }
     } else flip = dir === "d" ? "x" : "y";
     n.wall = { x, y, axis: flip, side: flip === "x" ? vx : vy };
     if (flip === "x") vx = -vx; else vy = -vy;
@@ -593,8 +592,63 @@ function buildCourse(notes) {
       move(n.end, dir === "d" ? 0 : (dir === "r" ? 1 : -1) * SPEED_B, dir === "d" ? SPEED_B : 0, n);
     }
   }
-  move(t + 6, vx * SPEED_B * pace, vy * SPEED_B * pace);
+  move(t + 6, vx * SPEED_B, vy * SPEED_B);
   return pieces;
+}
+const inBox = (b, x, y) => x > b[0] && x < b[0] + b[2] && y > b[1] && y < b[1] + b[3];
+const wallPoint = w => [w.x + (w.axis === "x" ? w.side * (BOX / 2 + 2) : 0), w.y + (w.axis === "y" ? w.side * (BOX / 2 + 2) : 0)];
+function buildCourse(notes) {
+  let best = null, least = Infinity, walls = null;
+  for (let i = 0; i < 24 && least; i++) {      // 埋もれる壁がいちばん少ない形を選ぶ
+    const pieces = tryCourse(notes), boxes = pieces.map(box);
+    let bad = 0, from = 0;
+    for (const n of notes) {
+      const [x, y] = wallPoint(n.wall);
+      while (from < pieces.length && pieces[from].b < n.t - 3) from++;
+      for (let k = from; k < pieces.length && pieces[k].a < n.t + 3; k++) if (inBox(boxes[k], x, y)) { bad++; break; }
+    }
+    if (bad < least) { least = bad; best = pieces; walls = notes.map(n => ({ wall: n.wall, dir: n.dir })); }
+  }
+  notes.forEach((n, i) => Object.assign(n, walls[i]));
+  // それでも他の通路に埋もれる壁は、板を立てて見えるようにする
+  const boxes = best.map(box);
+  for (const n of notes) { const [x, y] = wallPoint(n.wall); n.buried = best.some((q, k) => q.a < n.t + 3 && q.b > n.t - 3 && inBox(boxes[k], x, y)); }
+  decorate(best, notes);
+  return best;
+}
+// 壁のくぼみと、通路の中のブロック。正方形の通り道と、当たる壁はふさがない
+function decorate(pieces, notes) {
+  const way = [];      // 通り道の点
+  for (const q of pieces) { const n = Math.max(1, Math.ceil(Math.hypot(q.x1 - q.x0, q.y1 - q.y0) / 8)); for (let i = 0; i <= n; i++) way.push({ t: q.a + (q.b - q.a) * i / n, x: q.x0 + (q.x1 - q.x0) * i / n, y: q.y0 + (q.y1 - q.y0) * i / n }); }
+  let wi = 0, ni = 0;
+  const placed = [];      // ブロック同士は重ねない
+  const rand = (a, b) => a + Math.random() * (b - a);
+  for (const q of pieces) {
+    q.holes = []; q.blocks = [];
+    if (q.hold) continue;
+    while (wi < way.length && way[wi].t < q.a - 3) wi++;
+    while (ni < notes.length && notes[ni].t < q.a - 3) ni++;
+    const walls = [], path = [];
+    for (let i = ni; i < notes.length && notes[i].t < q.b + 3; i++) walls.push(wallPoint(notes[i].wall));
+    for (let i = wi; i < way.length && way[i].t < q.b + 3; i++) path.push(way[i]);
+    const len = Math.abs(q.x1 - q.x0);
+    if (len < 30) continue;
+    for (let i = 0; i < 6; i++) {
+      const k = rand(0.15, 0.85), x = q.x0 + (q.x1 - q.x0) * k, y = q.y0 + (q.y1 - q.y0) * k, w = rand(26, 80), h = rand(26, 80);
+      const r = [x - (Math.random() < 0.5 ? w : 0), y - (Math.random() < 0.5 ? h : 0), w, h];
+      if (walls.some(p => inBox([r[0] - 6, r[1] - 26, r[2] + 12, r[3] + 52], ...p) || inBox([r[0] - 26, r[1] - 6, r[2] + 52, r[3] + 12], ...p))) continue;
+      q.holes.push(r);
+      if (q.holes.length >= 3) break;
+    }
+    const mine = box(q);
+    for (let i = 0; i < 14 && q.blocks.length < 2; i++) {
+      const w = rand(12, 34), h = rand(12, 34), x = rand(mine[0], mine[0] + mine[2] - w), y = rand(mine[1], mine[1] + mine[3] - h), m = BOX / 2 + 5;
+      if (mine[2] < w + 8 || mine[3] < h + 8) continue;
+      if (!path.some(p => p.x > x - m && p.x < x + w + m && p.y > y - m && p.y < y + h + m)) {
+        if (!placed.slice(-40).some(b => x < b[0] + b[2] + 10 && x + w + 10 > b[0] && y < b[1] + b[3] + 10 && y + h + 10 > b[1])) { q.blocks.push([x, y, w, h]); placed.push([x, y, w, h]); }
+      }
+    }
+  }
 }
 function where(t) {
   const P_ = P.course; let i = P.at || 0;
@@ -627,7 +681,14 @@ function bounceDraw(t, dt) {
   g.save(); g.translate(ox, oy);
   const seen = P.course.filter(q => q.b > t - 3 && q.a < t + 2.6);
   g.fillStyle = P.a; for (const q of seen) { const [x, y, w, h] = box(q); g.fillRect(x - 3, y - 3, w + 6, h + 6); }
-  g.fillStyle = "#0b0a18"; for (const q of seen) g.fillRect(...box(q));
+  for (const q of seen) for (const [x, y, w, h] of q.holes) g.fillRect(x - 3, y - 3, w + 6, h + 6);
+  g.fillStyle = "#0b0a18"; for (const q of seen) { g.fillRect(...box(q)); for (const b of q.holes) g.fillRect(...b); }
+  g.strokeStyle = P.a; g.lineWidth = 3; for (const q of seen) for (const b of q.blocks) g.strokeRect(...b);
+  for (const n of P.notes) if (n.buried && n.t > t - 1 && n.t < t + 2) {
+    const { x, y, axis, side } = n.wall, o = BOX / 2;
+    g.fillStyle = P.a;
+    axis === "x" ? g.fillRect(x + (side > 0 ? o : -o - 4), y - 28, 4, 56) : g.fillRect(x - 28, y + (side > 0 ? o : -o - 4), 56, 4);
+  }
   // 当たった所は虹色。逃した所はうすい赤
   const rainbow = (x, y, w, h) => {
     const c = g.createLinearGradient(x, y, x + (w > h ? w : 0), y + (w > h ? 0 : h));
