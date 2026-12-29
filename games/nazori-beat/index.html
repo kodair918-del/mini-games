@@ -34,8 +34,8 @@ a{color:#9fe8ff}
 #find{display:flex;gap:8px}
 #q{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 14px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
 #find .pill{flex:none;padding:10px 16px}
-#modes{display:flex;gap:8px;flex:none}
-#modes .pill{flex:1;opacity:.55}
+#modes{display:flex;gap:6px;flex:none}
+#modes .pill{flex:1;padding-left:0;padding-right:0;opacity:.55}
 #modes .pill.on{opacity:1;background:linear-gradient(120deg,#7df2ff,#a78bfa);color:#14102a}
 #modenote{flex:none;margin:6px 0 14px;font-size:12px;opacity:.6;text-align:center}
 #list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
@@ -70,7 +70,7 @@ a{color:#9fe8ff}
     <p id="credit" hidden></p>
   </section>
   <p id="msg"></p>
-  <div id="modes"><button class="pill" type="button" data-mode="tap">タップ</button><button class="pill" type="button" data-mode="normal">普通</button><button class="pill" type="button" data-mode="smooth">滑らか</button></div>
+  <div id="modes"><button class="pill" type="button" data-mode="tap">タップ</button><button class="pill" type="button" data-mode="normal">普通</button><button class="pill" type="button" data-mode="smooth">滑らか</button><button class="pill" type="button" data-mode="bounce">反射</button></div>
   <div id="modenote"></div>
   <button id="endless" class="card" style="--a:#ffe08a;--b:#ff5f9e"><div class="head"><div class="disc"></div><div><div class="name">∞ 無限モード</div><div class="sub" id="esub"></div></div></div></button>
   <section class="card">
@@ -223,8 +223,8 @@ function smooth(big, level, beat) {
   return out.sort((a, b) => a.t - b.t);
 }
 // 遊ぶモード。覚えておく
-const MODES = { tap: "タップ", normal: "普通", smooth: "滑らか" };
-const MODE_NOTE = { tap: "伸ばしなし。叩くだけ", normal: "長押しあり", smooth: "指を置いたまま滑る" };
+const MODES = { tap: "タップ", normal: "普通", smooth: "滑らか", bounce: "反射" };
+const MODE_NOTE = { tap: "伸ばしなし。叩くだけ", normal: "長押しあり", smooth: "指を置いたまま滑る", bounce: "歪な通路。壁に当たる瞬間にタップ" };
 let mode = "normal", holdOn = true;
 try { mode = localStorage.getItem("nazori/mode") || (localStorage.getItem("nazori/hold") === "off" ? "tap" : "normal"); } catch {}
 if (!MODES[mode]) mode = "normal";
@@ -552,6 +552,115 @@ function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidde
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
 // keep: 音の仕組みを作り直さない (無限モードで次の曲へ行く時。触っていないと iPhone は新しい音を出せない)
+// ---- 反射モード: 歪な通路を正方形が跳ねていく。壁に当たる瞬間にタップ ----
+const BOX = 24, SPEED_B = 230;      // 正方形の大きさ、縦横それぞれの速さ
+// どの音で跳ねるかは毎回少し変わる。長く伸びる音と、一つに聞こえるほど速い音は、せまい通路 (長押し)
+function bounceNotes(c, hard, beat) {
+  const all = [...c.notes].sort((a, b) => a.t - b.t), least = Math.max(0.55, 1.4 * beat);
+  const gap = hard ? Math.max(0.2, beat * 0.5) : Math.max(0.36, beat * 0.95), holds = [];
+  const hold = (t, end) => { if (end - t >= 0.3 && !holds.some(h => t < h.end + 0.4 && end > h.t - 0.4)) holds.push({ t, end }); };
+  for (let i = 0, j; i < all.length; i = j) {      // 速い音の固まり
+    for (j = i + 1; j < all.length && all[j].t - all[j - 1].t < 0.13; j++);
+    if (j - i >= 3) hold(all[i].t, all[j - 1].t);
+  }
+  const big = all.filter(n => n.big);
+  big.forEach((n, i) => { if ((n.sus || 0) >= least) hold(n.t, Math.min(n.t + n.sus, big[i + 1] ? big[i + 1].t - gap : n.t + n.sus)); });
+  const picked = [...holds], order = all.map(n => [n, (n.big ? 1 : 0) + (n.accent ? 0.5 : 0) + Math.random() * 1.1]).sort((a, b) => b[1] - a[1]);
+  for (const [n] of order) {
+    if (!n.accent && Math.random() < 0.15) continue;
+    if (picked.some(q => n.t > q.t - gap && n.t < (q.end || q.t) + gap)) continue;
+    picked.push({ t: n.t });
+  }
+  return picked.sort((a, b) => a.t - b.t).map(q => ({ t: q.t, end: q.end || q.t, lane: 0, to: 0, type: q.end ? "hold" : "tap", flick: null, state: 0 }));
+}
+// 通路を作る。斜め 45 度で進み、下へ進む区間は左右の壁、横へ進む区間は天井と床で跳ね返る
+function buildCourse(notes) {
+  const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), pieces = [];
+  let x = 0, y = 0, vx = Math.random() < 0.5 ? 1 : -1, vy = 1, dir = "d", left = rand(6, 11), side = vx;
+  let t = Math.min(-2.5, (notes[0]?.t ?? 0) - 1.5);
+  const move = (to, dx, dy, n) => { const d = to - t; if (d <= 0) return; const q = { a: t, b: to, x0: x, y0: y, x1: x + dx * d, y1: y + dy * d, hold: !!n, n }; pieces.push(q); x = q.x1; y = q.y1; t = to; };
+  for (const n of notes) {
+    move(n.t, vx * SPEED_B, vy * SPEED_B);
+    let flip;
+    if (--left <= 0 && n.type === "tap") {      // 向きを変える
+      if (dir === "d") { side = -side; dir = side > 0 ? "r" : "l"; flip = vx === side ? "y" : "x"; left = rand(5, 8); }
+      else { dir = "d"; flip = vy < 0 ? "y" : "x"; left = rand(7, 13); }
+    } else flip = dir === "d" ? "x" : "y";
+    n.wall = { x, y, axis: flip, side: flip === "x" ? vx : vy };
+    if (flip === "x") vx = -vx; else vy = -vy;
+    n.dir = dir;
+    if (n.type === "hold") {
+      move(n.end, dir === "d" ? 0 : (dir === "r" ? 1 : -1) * SPEED_B, dir === "d" ? SPEED_B : 0, n);
+    }
+  }
+  move(t + 6, vx * SPEED_B, vy * SPEED_B);
+  return pieces;
+}
+function where(t) {
+  const P_ = P.course; let i = P.at || 0;
+  while (i < P_.length - 1 && t > P_[i].b) i++;
+  while (i > 0 && t < P_[i].a) i--;
+  P.at = i;
+  const q = P_[i], k = Math.min(1, Math.max(0, (t - q.a) / (q.b - q.a)));
+  let x = q.x0 + (q.x1 - q.x0) * k, y = q.y0 + (q.y1 - q.y0) * k;
+  if (q.hold && k > 0 && k < 1) {      // せまい通路では、細かく震える
+    const z = (Math.floor(t * 34) % 2 ? 1 : -1) * BOX * 0.05;
+    q.n.dir === "d" ? x += z : y += z;
+  }
+  return { x, y, q, i };
+}
+// 通路の中身の四角。せまい所は、正方形の 1.1 個分の幅
+function box(q) {
+  const h = BOX / 2, w = q.hold ? BOX * 0.55 : h;
+  const wx = q.hold && q.n.dir === "d" ? w : h, wy = q.hold && q.n.dir !== "d" ? w : h;
+  return [Math.min(q.x0, q.x1) - wx, Math.min(q.y0, q.y1) - wy, Math.abs(q.x1 - q.x0) + wx * 2, Math.abs(q.y1 - q.y0) + wy * 2];
+}
+function bounceDraw(t, dt) {
+  const at = where(t), lead = { d: [0, H * 0.16], r: [W * 0.14, 0], l: [-W * 0.14, 0] };
+  let dir = "d";
+  for (const n of P.notes) { if (n.t > t) break; dir = n.dir; }
+  const want = lead[dir], tx = at.x + want[0], ty = at.y + want[1], k = P.cam ? Math.min(1, dt * 7) : 1;
+  P.cam = P.cam || { x: tx, y: ty };
+  P.cam.x += (tx - P.cam.x) * k; P.cam.y += (ty - P.cam.y) * k;
+  const ox = W / 2 - P.cam.x, oy = H / 2 - P.cam.y;
+  P.sx = at.x + ox; P.sy = at.y + oy;
+  g.save(); g.translate(ox, oy);
+  const seen = P.course.filter(q => q.b > t - 3 && q.a < t + 2.6);
+  g.fillStyle = P.a; for (const q of seen) { const [x, y, w, h] = box(q); g.fillRect(x - 3, y - 3, w + 6, h + 6); }
+  g.fillStyle = "#0b0a18"; for (const q of seen) g.fillRect(...box(q));
+  // 当たった所は虹色。逃した所はうすい赤
+  const rainbow = (x, y, w, h) => {
+    const c = g.createLinearGradient(x, y, x + (w > h ? w : 0), y + (w > h ? 0 : h));
+    ["#ff4d6d", "#ff9f1c", "#ffe44d", "#5cff8a", "#4dd8ff", "#7a7dff", "#d56bff"].forEach((col, i) => c.addColorStop(i / 6, col));
+    g.fillStyle = c; g.fillRect(x, y, w, h);
+  };
+  for (const n of P.notes) {
+    if (n.t > t + 0.3 || n.t < t - 3.5 || !n.wall || !(n.res || t > n.t + GOOD)) continue;
+    const { x, y, axis, side } = n.wall, len = BOX * 2.3, o = BOX / 2 + (n.type === "hold" && axis === (n.dir === "d" ? "x" : "y") ? BOX * 0.05 : 0);
+    const rect = axis === "x" ? [x + (side > 0 ? o : -o - 7), y - len / 2, 7, len] : [x - len / 2, y + (side > 0 ? o : -o - 7), len, 7];
+    if (!n.res) { g.fillStyle = "rgba(255,90,120,.35)"; g.fillRect(...rect); continue; }
+    g.shadowColor = "#fff"; g.shadowBlur = Math.max(0, 1 - (t - n.t) / 0.4) * 26; rainbow(...rect); g.shadowBlur = 0;
+    if (n.type === "hold") {      // せまい通路は、押している所まで壁が虹色になる
+      const e = where(Math.min(t, n.end)), ww = BOX * 0.55;
+      if (n.dir === "d") for (const sx of [x - ww - 3, x + ww - 1]) rainbow(sx, y, 4, Math.max(0, e.y - y));
+      else for (const sy of [y - ww - 3, y + ww - 1]) rainbow(Math.min(x, e.x), sy, Math.abs(e.x - x), 4);
+      P.at = at.i;
+    }
+  }
+  // 軌跡
+  g.lineWidth = 2.5; g.lineCap = "round"; g.strokeStyle = "#fff";
+  let px = null, py = null;
+  for (let s = Math.max(P.course[0].a, t - 1.8); ; s += 1 / 68) {
+    const u = Math.min(s, t), e = where(u);
+    if (px !== null) { g.globalAlpha = Math.max(0, 1 - (t - u) / 1.8) * 0.65; g.beginPath(); g.moveTo(px, py); g.lineTo(e.x, e.y); g.stroke(); }
+    px = e.x; py = e.y;
+    if (u === t) break;
+  }
+  P.at = at.i; g.globalAlpha = 1;
+  g.fillStyle = "#fff"; g.shadowColor = P.a; g.shadowBlur = 18; g.fillRect(at.x - BOX / 2, at.y - BOX / 2, BOX, BOX); g.shadowBlur = 0;
+  g.restore();
+}
+
 // タップ・普通モード: 一度叩いた指を滑らせれば、どの光でも好きに繋げて取れる (PERFECT)。
 // 1 回の指で繋げられるのは 3 つまで、連打なら 8 つまで。繋げられる光を叩いて取れば EXCELLENT
 const fastGap = beat => Math.max(0.22, beat * 0.55), LINK_WAIT = 1;
@@ -570,7 +679,7 @@ function start(song, hard, keep) {
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   const mid = (c.beats?.length || 0) >> 1;
   const beat = c.beats?.[mid + 1] - c.beats?.[mid] || 0.45;
-  P.notes = lanes(c.notes, +hard, beat); P.slide = mode === "smooth"; P.fast = fastGap(beat); if (!P.slide) markLinkable(P.notes); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length + P.notes.filter(n => n.linkable).length; P.flash = [0, 0, 0, 0];      // flicks は EXCELLENT を取れる数
+  P.notes = mode === "bounce" ? [] : lanes(c.notes, +hard, beat); P.slide = mode === "smooth"; P.fast = fastGap(beat); if (mode === "bounce") { P.bounce = true; P.notes = bounceNotes(c, +hard, beat); P.course = buildCourse(P.notes); } else if (!P.slide) markLinkable(P.notes); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length + P.notes.filter(n => n.linkable).length; P.flash = [0, 0, 0, 0];      // flicks は EXCELLENT を取れる数
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
   show("play");
@@ -641,7 +750,7 @@ function count(kind, t, lane) {
   else {
     kind === "GOOD" ? P.good++ : P.perfect++;
     P.points += kind === "GOOD" ? 0.6 : 1; P.combo++; P.max = Math.max(P.max, P.combo);
-    const x = laneX(lane), y = lineY();
+    const x = P.bounce ? P.sx : laneX(lane), y = P.bounce ? P.sy : lineY();
     rings.push({ x, y, age: 0 }); glow = 1; P.flash[lane] = 1;
     for (let i = 0; i < 10; i++) sparks.push({ x, y, vx: (Math.random() - 0.5) * 320, vy: -80 - Math.random() * 280, life: 0.5, c: i % 2 ? P.a : P.b });
   }
@@ -659,6 +768,13 @@ function bonus(n, t) {
 const release = (n, ok, t) => { if (!n.released) { n.released = true; count(ok ? "PERFECT" : "MISS", t, n.to); } };
 function down(f) {      // 指が触れた
   const t = now(), l = f.x / (W / 4);
+  if (P.bounce) {      // 反射モードは、画面のどこでもいい
+    const n = P.notes.find((q, i) => i >= P.next && !q.state && Math.abs(q.t - t) <= GOOD);
+    if (!n) return;
+    n.res = true; count(Math.abs(n.t - t) < PERFECT ? "PERFECT" : "GOOD", t, 0);
+    if (n.type !== "hold") { n.state = 2; return; }
+    n.state = 1; f.note = n; return;
+  }
   let hit = null, far = Infinity;
   for (let i = P.next; i < P.notes.length && P.notes[i].t - t <= GOOD; i++) {
     const n = P.notes[i], off = Math.abs(n.t - t);
@@ -694,6 +810,7 @@ function sweep(t) {
   }
 }
 function carry(t) {
+  if (P.bounce) return;
   if (!P.slide) return sweep(t);
   for (let i = P.next; i < P.notes.length && P.notes[i].t - t <= 0.02; i++) {
     const n = P.notes[i];
@@ -967,6 +1084,9 @@ function play(dt) {
   P.still = ac.currentTime === P.clock ? P.still + dt : 0; P.clock = ac.currentTime;
   if (P.still > 1) text("音が止まりました。画面をタップ", W / 2, H * 0.5, 16, "#fff", 700);
   const ly = lineY(), t = now(), ahead = 1.4, N = P.notes, lw = W / 4, Y = time => ly - (time - t) / ahead * ly;
+  const line = g.createLinearGradient(0, 0, W, 0);
+  line.addColorStop(0, "transparent"); line.addColorStop(0.2, P.a); line.addColorStop(0.8, P.b); line.addColorStop(1, "transparent");
+  if (P.bounce) bounceDraw(t, dt); else {
   g.globalCompositeOperation = "lighter";
   const sabi = inside(P.c.chorus, t);
   if (sabi && !P.sabi) P.sabiAt = t;
@@ -979,8 +1099,6 @@ function play(dt) {
   g.globalAlpha = 0.08 + 0.18 * glow; orb(W / 2, ly, W * 0.8, P.b);
   if (P.combo > 1) { g.globalAlpha = 0.13 + 0.1 * glow; text(P.combo, W / 2, H * 0.36, Math.min(150, W * 0.36), "#fff"); }
   // 判定の線
-  const line = g.createLinearGradient(0, 0, W, 0);
-  line.addColorStop(0, "transparent"); line.addColorStop(0.2, P.a); line.addColorStop(0.8, P.b); line.addColorStop(1, "transparent");
   g.fillStyle = line; g.globalAlpha = 0.25 + 0.35 * glow; g.fillRect(0, ly - 6, W, 12); g.globalAlpha = 1; g.fillRect(0, ly - 1, W, 2);
   // 拍の線。4 拍ごと (小節の頭) は濃く
   (P.c.beats || []).forEach((b, i) => {
@@ -1058,6 +1176,7 @@ function play(dt) {
       for (const k of [0.7, 1]) { const ax = x + d * lw * k; g.beginPath(); g.moveTo(ax + d * 12, y); g.lineTo(ax - d * 8, y - 16); g.lineTo(ax - d * 8, y + 16); g.closePath(); g.fill(); g.stroke(); }
     } else if (n.flick) arrow(ex, n.end > n.t ? ey : y, n.flick);
   }
+  }
   g.globalCompositeOperation = "lighter";
   rings = rings.filter(r => (r.age += dt) < 0.4);
   for (const r of rings) { g.globalAlpha = 1 - r.age / 0.4; g.strokeStyle = P.a; g.lineWidth = 3; g.beginPath(); g.ellipse(r.x, r.y, 18 + r.age * 190, 10 + r.age * 90, 0, 0, 7); g.stroke(); }
@@ -1080,7 +1199,7 @@ function play(dt) {
     text("次の曲", W / 2, y + 62, 11, "rgba(255,255,255,.5)", 500);
     text(c.next.slice(0, 18), W / 2, y + 90, 18, "#7df3ff");
   }
-  else if (t < 0) text("光が線に来たら、その列をタップ", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
+  else if (t < 0) text(P.bounce ? "壁に当たる瞬間にタップ" : "光が線に来たら、その列をタップ", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
 }
 
 // ---- 指とマウス ----

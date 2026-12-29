@@ -3,7 +3,7 @@ const GAMES = [
  {
   "slug": "nazori-beat",
   "title": "なぞりビート",
-  "desc": "4 列のリズムゲーム。タップ・長押し・スライド",
+  "desc": "4 列と反射モードのリズムゲーム",
   "type": "html",
   "controls": "スマホは指、PC はマウス",
   "added": "2026-12-29",
