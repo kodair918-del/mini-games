@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>なぞりビート</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#07080f;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+let W, H, D;
+function fit() { D = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * D; cv.height = H * D; g.setTransform(D, 0, 0, D, 0, 0); }
+addEventListener("resize", fit); fit();
+
+// ---- 曲。音は全部ここで作る。譜面はメロディと同じ並びから作るので、ずれない ----
+// mel: 1 小節 8 個。数字は音の高さ (音階の何番目)、. は休み、~ は前の音からなめらかにつなぐ
+const SONGS = [
+  { name: "ほしのみち", bpm: 100, root: 57, roots: [0, -4, -7, -2], color: "#6fd3ff",
+    mel: ["0.2.4.2.", "5.4.2.0.", "3.5.7.5.", "6~~~4...", "7.6.4.2.", "5.7.9.7.", "0~~~~~~~", "4.3.1...",
+          "02.4.57.", "9.7.5.4.", "3456 7.5.", "6.4.1...", "7~~~~~4.", "5~~~~~2.", "3.4.5.6.", "7...0..."] },
+  { name: "打ち上げ", bpm: 132, root: 52, roots: [0, 5, 3, 4], color: "#ff9a4a",
+    mel: ["0.0.4.4.", "5.5.4...", "3.3.2.2.", "1234 5...", "0~~~~~~~", "7~~~~~~~", "024.457.", "9.7.5.4.",
+          "76543210", "0.2.4.7.", "9~~~~~5.", "6.6.7.8.", "01234567", "98765432", "4.7.4.7.", "0~~~~~~~",
+          "7.9.a.9.", "7.5.4.2.", "0.4.7.b.", "7~~~~..."] },
+];
+const SCALE = [0, 2, 3, 5, 7, 8, 10];
+const midi = (root, d) => root + SCALE[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7);
+const hz = m => 440 * 2 ** ((m - 69) / 12);
+
+function chart(song, hard) {
+  const step = 30 / song.bpm, notes = [], tones = [];
+  let last = null;
+  song.mel.forEach((bar, b) => {
+    [...bar.replace(/ /g, "")].slice(0, 8).forEach((ch, i) => {
+      const k = b * 8 + i, t = (k + 8) * step;      // はじめの 4 拍は合図
+      if (ch === ".") { last = null; return; }
+      if (ch === "~") {                              // 伸ばす音: 次の音へ指を滑らせる
+        if (!last) return;
+        last.len += step;
+        return;
+      }
+      const d = parseInt(ch, 36);
+      last = { t, d, len: step };
+      tones.push(last);
+    });
+  });
+  const x = d => 0.08 + 0.84 * Math.min(1, Math.max(0, d / 11));
+  tones.forEach((n, i) => {
+    const long = n.len > step * 1.5;
+    const onBeat = Math.round(n.t / step) % 2 === 0;
+    if (!hard && !onBeat && !long) return;
+    notes.push({ t: n.t, x: x(n.d), big: true });
+    if (long) {                                      // 線: 弧を描いて次の音のほうへ
+      const next = tones[i + 1], end = next ? x(next.d) : 1 - x(n.d);
+      const count = Math.floor(n.len / (hard ? step / 2 : step)) - 1, bend = (x(n.d) < 0.5 ? 1 : -1) * (hard ? 0.22 : 0.1);
+      for (let j = 1; j <= count; j++) {
+        const p = j / (count + 1);
+        notes.push({ t: n.t + n.len * p, x: Math.min(0.94, Math.max(0.06, x(n.d) + (end - x(n.d)) * p + bend * Math.sin(Math.PI * p))), big: false });
+      }
+    }
+  });
+  notes.sort((a, b) => a.t - b.t);
+  return { notes, tones, step, end: (song.mel.length * 8 + 12) * step };
+}
+
+// ---- 音 ----
+let ac, out, noise;
+function audio() {
+  if (!ac) {
+    try { navigator.audioSession.type = "playback"; } catch {}      // iPhone の消音スイッチでも鳴るように
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    out = ac.createDynamicsCompressor(); const vol = ac.createGain(); vol.gain.value = 0.8; out.connect(vol); vol.connect(ac.destination);
+    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  ac.resume();
+}
+let bus;
+function env(t, vol, len) { const v = ac.createGain(); v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.001, t + len); v.connect(bus); return v; }
+function tone(t, f, len, type, vol, to) {
+  const o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + len);
+  o.connect(env(t, vol, len)); o.start(t); o.stop(t + len);
+}
+function hiss(t, len, vol, high) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noise; f.type = "highpass"; f.frequency.value = high;
+  s.connect(f); f.connect(env(t, vol, len)); s.start(t, Math.random() * 0.5, len);
+}
+function beat(k) {      // k 番目の 8 分音符の伴奏
+  const t = P.t0 + k * P.c.step, i = k % 8, song = P.song;
+  if (k < 8) { if (i % 2 === 0) tone(t, i ? 660 : 990, 0.08, "square", 0.15); return; }
+  const bar = Math.floor(k / 8) - 1, r = song.root + song.roots[bar % song.roots.length] - 12;
+  if (bar >= song.mel.length) { if (bar === song.mel.length && i === 0) { tone(t, hz(r), 1.6, "triangle", 0.5); tone(t, hz(song.root + 12), 1.6, "triangle", 0.3); } return; }
+  if (i === 0 || i === 4) tone(t, 140, 0.18, "sine", 0.9, 40);
+  if (i === 2 || i === 6) hiss(t, 0.14, 0.35, 1500);
+  hiss(t, 0.04, i % 2 ? 0.14 : 0.08, 7000);
+  tone(t, hz(r + (i % 4 === 3 ? 12 : 0)), P.c.step * 0.9, "triangle", 0.35);
+}
+
+// ---- 進行 ----
+let state = "menu", P = null, buttons = [], touches = new Map(), sparks = [];
+const best = key => +(localStorage.getItem("nazori/" + key) || 0);
+function start(si, hard) {
+  audio();
+  if (bus) bus.disconnect();
+  bus = ac.createGain(); bus.connect(out);
+  const song = SONGS[si], c = chart(song, hard);
+  P = { si, hard, song, c, t0: ac.currentTime + 0.4, beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: 0, key: si + (hard ? "h" : "e") };
+  state = "play"; touches.clear(); sparks = [];
+}
+function quit() { if (bus) bus.disconnect(); bus = null; state = "menu"; if (ac) ac.resume(); }
+const now = () => ac.currentTime - P.t0 - (ac.outputLatency || ac.baseLatency || 0);
+const lineY = () => H - Math.max(70, H * 0.17);
+const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.8 : 1.25);      // 受ける幅の半分
+function judge(n, t) {
+  let d = Infinity;
+  for (const p of touches.values()) d = Math.min(d, Math.abs(p.x - n.x * W));
+  if (d > half() + 14) return false;
+  const good = d > half() * 0.75;
+  good ? P.good++ : P.perfect++;
+  P.combo++; P.max = Math.max(P.max, P.combo); P.msg = good ? "GOOD" : "PERFECT"; P.msgAt = t;
+  for (let i = 0; i < (n.big ? 10 : 4); i++) sparks.push({ x: n.x * W, y: lineY(), vx: (Math.random() - 0.5) * 260, vy: -60 - Math.random() * 220, life: 0.5 });
+  return true;
+}
+function update() {
+  if (state !== "play") return;
+  while (P.t0 + P.beat * P.c.step < ac.currentTime + 0.25 && P.beat * P.c.step < P.c.end) beat(P.beat++);
+  while (P.tone < P.c.tones.length && P.t0 + P.c.tones[P.tone].t < ac.currentTime + 0.25) {
+    const n = P.c.tones[P.tone++];
+    tone(P.t0 + n.t, hz(midi(P.song.root + 12, n.d)), n.len * 0.95 + 0.08, "square", 0.11);
+    tone(P.t0 + n.t, hz(midi(P.song.root + 24, n.d)), n.len * 0.6, "sine", 0.12);
+  }
+  const t = now(), N = P.c.notes;
+  // 線の時刻の少し前から少し後まで、指がそこにあれば取れる
+  for (let i = P.next; i < N.length && N[i].t - t < 0.07; i++) {
+    const n = N[i];
+    if (!n.done && t >= n.t - 0.07 && judge(n, t)) n.done = 1;
+    if (!n.done && t > n.t + 0.12) { n.done = 2; P.miss++; P.combo = 0; P.msg = "MISS"; P.msgAt = t; }
+  }
+  while (P.next < N.length && N[P.next].done) P.next++;
+  P.score = Math.round(1e6 * (P.perfect + P.good * 0.6) / N.length);
+  if (t > P.c.end) {
+    P.record = P.score > best(P.key);
+    if (P.record) try { localStorage.setItem("nazori/" + P.key, P.score); } catch {}
+    state = "result";
+  }
+}
+
+// ---- 絵 ----
+function text(s, x, y, size, color = "#eef", align = "center", weight = 700) { g.font = weight + " " + size + "px system-ui,sans-serif"; g.fillStyle = color; g.textAlign = align; g.textBaseline = "middle"; g.fillText(s, x, y); }
+function box(x, y, w, h, color, label, sub, act) {
+  g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); g.roundRect(x, y, w, h, 12); g.stroke();
+  text(label, x + w / 2, y + h * (sub ? 0.36 : 0.5), Math.min(24, h * 0.36), color);
+  if (sub) text(sub, x + w / 2, y + h * 0.73, Math.min(13, h * 0.2), "#99a", "center", 400);
+  buttons.push({ x, y, w, h, act });
+}
+function dot(x, y, r, color) { g.fillStyle = color; g.shadowColor = color; g.shadowBlur = 16; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.shadowBlur = 0; }
+let prev = performance.now();
+function draw(ms) {
+  const dt = Math.min(0.05, (ms - prev) / 1000); prev = ms;
+  update(); buttons = [];
+  g.fillStyle = "#07080f"; g.fillRect(0, 0, W, H);
+  if (state === "menu") {
+    text("なぞりビート", W / 2, H * 0.17, Math.min(46, W * 0.1));
+    text("落ちてくる光を、指でなぞって受ける", W / 2, H * 0.17 + 40, 14, "#99a", "center", 400);
+    const w = Math.min(190, W * 0.4), h = Math.min(74, H * 0.18);
+    SONGS.forEach((s, i) => {
+      const y = H * 0.38 + i * (h + 44);
+      text(s.name, W / 2, y - 14, 17, s.color);
+      [false, true].forEach((hard, j) => box(W / 2 + (j ? 8 : -w - 8), y, w, h, s.color, hard ? "むずかしい" : "やさしい", "最高 " + best(i + (hard ? "h" : "e")).toLocaleString(), () => start(i, hard)));
+    });
+  } else {
+    const ly = lineY(), t = state === "play" ? now() : P.c.end, ahead = 1.5, c = P.song.color;
+    g.fillStyle = "#1c2030"; g.fillRect(0, ly - 1, W, 2);
+    const N = P.c.notes, Y = n => ly - (n.t - t) / ahead * ly;
+    g.strokeStyle = c; g.globalAlpha = 0.3; g.lineWidth = 6;      // 線でつながった所
+    for (let i = 1; i < N.length; i++) {
+      const a = N[i - 1], b = N[i];
+      if (b.big || b.t - t > ahead || a.t - t < -0.15) continue;
+      g.beginPath(); g.moveTo(a.x * W, Y(a)); g.lineTo(b.x * W, Y(b)); g.stroke();
+    }
+    g.globalAlpha = 1;
+    for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) if (!N[i].done) dot(N[i].x * W, Y(N[i]), N[i].big ? 15 : 8, c);
+    for (const p of touches.values()) {
+      g.fillStyle = "rgba(255,255,255,.14)"; g.fillRect(p.x - half(), ly - 40, half() * 2, 80);
+      g.fillStyle = "#fff"; g.fillRect(p.x - half(), ly - 4, half() * 2, 8);
+    }
+    sparks = sparks.filter(s => (s.life -= dt) > 0);
+    for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 500 * dt; g.globalAlpha = s.life * 2; g.fillStyle = "#fff"; g.fillRect(s.x - 2, s.y - 2, 4, 4); }
+    g.globalAlpha = 1;
+    if (state === "play") {
+      text(P.score.toLocaleString(), 16, 26, 22, "#eef", "left");
+      if (P.combo > 1) text(P.combo + " コンボ", W / 2, H * 0.3, 30, c);
+      if (t - P.msgAt < 0.35 && P.msg) text(P.msg, W / 2, H * 0.3 + 34, 18, P.msg === "MISS" ? "#ff6b6b" : "#fff");
+      if (t < 0) text("光が線に来る所へ、指を置く", W / 2, ly + 34, 14, "#99a", "center", 400);
+      box(W - 64, 10, 52, 36, "#667", "✕", "", quit);
+    } else {
+      g.fillStyle = "rgba(7,8,15,.82)"; g.fillRect(0, 0, W, H);
+      text(P.song.name + "  " + (P.hard ? "むずかしい" : "やさしい"), W / 2, H * 0.16, 17, c);
+      text(P.score.toLocaleString(), W / 2, H * 0.32, Math.min(56, W * 0.14));
+      text(P.record ? "自己ベスト！" : "最高 " + best(P.key).toLocaleString(), W / 2, H * 0.32 + 42, 15, "#ffd76a");
+      text("PERFECT " + P.perfect + "   GOOD " + P.good + "   MISS " + P.miss, W / 2, H * 0.52, 16, "#ccd");
+      text("最大コンボ " + P.max, W / 2, H * 0.52 + 26, 15, "#99a");
+      const w = Math.min(170, W * 0.4);
+      box(W / 2 - w - 8, H * 0.7, w, 56, c, "もう一度", "", () => start(P.si, P.hard));
+      box(W / 2 + 8, H * 0.7, w, 56, "#99a", "曲を選ぶ", "", quit);
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+// ---- 指とマウス ----
+const at = e => ({ x: e.clientX, y: e.clientY });
+const hit = e => { const b = buttons.find(b => e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h); return b ? b : null; };
+const key = b => b ? [b.x, b.y, b.w].join() : "";
+let downOn = "";
+addEventListener("pointerdown", e => {
+  if (ac) ac.resume();
+  downOn = key(hit(e));
+  touches.set(e.pointerId, at(e));
+});
+addEventListener("pointermove", e => { if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e)); });
+addEventListener("pointerup", e => {      // ボタンは指を離した時に。押した所と同じボタンの上だけ
+  touches.delete(e.pointerId);
+  const b = hit(e);
+  if (b && downOn === key(b)) b.act();
+  downOn = "";
+});
+addEventListener("pointercancel", e => touches.delete(e.pointerId));
+addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("visibilitychange", () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

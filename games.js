@@ -1,6 +1,16 @@
 // build.py が作る。手で直さない
 const GAMES = [
  {
+  "slug": "nazori-beat",
+  "title": "なぞりビート",
+  "desc": "落ちてくる光を指でなぞって受けるリズムゲーム",
+  "type": "html",
+  "controls": "スマホは指でドラッグ、PC はマウスでドラッグ",
+  "added": "2026-12-29",
+  "thumb": "games/nazori-beat/thumb.png",
+  "ready": true
+ },
+ {
   "slug": "orbit",
   "title": "Orbit Without Us",
   "desc": "ロケットを組み立てて打ち上げ、軌道や別の星へ",
