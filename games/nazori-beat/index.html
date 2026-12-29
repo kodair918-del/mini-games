@@ -102,7 +102,7 @@ const SCALE = [0, 2, 3, 5, 7, 8, 10];
 const midi = (root, d) => root + SCALE[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7);
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 const clampX = x => Math.min(0.92, Math.max(0.08, x));
-const SPEED = hard => hard ? 0.8 : 0.45;      // 光が横に動く速さの上限 (画面の幅 / 秒)
+const SPEED = hard => hard ? 1.7 : 0.55;      // 光が横に動く速さの上限 (画面の幅 / 秒)
 
 function chart(song, hard) {
   const step = 30 / song.bpm, notes = [], tones = [];
@@ -126,6 +126,7 @@ function chart(song, hard) {
     }
   });
   notes.sort((a, b) => a.t - b.t);
+  for (let i = 1; i < notes.length; i++) if (notes[i].t - notes[i - 1].t < step * 1.05) notes[i].link = true;
   for (let i = 1; i < notes.length; i++) { const a = notes[i - 1], most = SPEED(hard) * (notes[i].t - a.t); notes[i].x = a.x + Math.max(-most, Math.min(most, notes[i].x - a.x)); }
   return { notes, tones, step, end: (song.mel.length * 8 + 12) * step };
 }
@@ -164,13 +165,14 @@ async function analyse(buf, progress) {
     }
     loud[f] = Math.sqrt(e / N);
     fft(re, im);
-    let up = 0, weight = 0;
+    let up = 0, loudest = 0, tallest = 0;
     for (let k = 1; k < N / 2; k++) {
       const m = Math.log1p(10 * Math.hypot(re[k], im[k])), d = m - prev[k];
       prev[k] = m;
-      if (d > 0) { up += d; weight += d * Math.log(k); }
+      if (d > 0) up += d;
+      if (k >= 4 && k <= 46 && m > tallest) { tallest = m; loudest = k; }      // 旋律のある高さ (約 170〜2000Hz)
     }
-    flux[f] = up; pitch[f] = up ? weight / up : 0;
+    flux[f] = up; pitch[f] = Math.log(loudest || 1);
     if (performance.now() - stop > 40) { progress(f / count); await new Promise(r => setTimeout(r)); stop = performance.now(); }
   }
   // 周り 1 秒の平均より、はっきり大きい山だけを拾う
@@ -181,35 +183,50 @@ async function analyse(buf, progress) {
     while (hi < Math.min(count, f + span + 1)) sum += flux[hi++];
     while (lo < f - span) sum -= flux[lo++];
     const mean = sum / (hi - lo), v = flux[f];
-    let isPeak = v > mean * 1.35 + 1 && loud[Math.min(count - 1, f + 1)] > top * 0.06;
+    let isPeak = v > mean * 1.18 + 0.6 && loud[Math.min(count - 1, f + 1)] > top * 0.06;
     for (let k = Math.max(0, f - 3); isPeak && k <= Math.min(count - 1, f + 3); k++) if (flux[k] > v) isPeak = false;
-    if (isPeak) peaks.push({ f, t: (f * HOP + N / 2) / rate, power: v - mean, pitch: pitch[f] });
+    if (isPeak) peaks.push({ f, t: (f * HOP + N / 2) / rate, power: v - mean, pitch: pitch[Math.min(count - 1, f + 3)], weak: v <= mean * 1.35 + 1 });
   }
   return { peaks, loud, per: rate / HOP, end: buf.duration };
 }
 function fileChart(an, hard) {
-  const gap = hard ? 0.2 : 0.55, picked = [];
-  for (const p of [...an.peaks].sort((a, b) => b.power - a.power))      // 強い音から順に、近すぎない物を取る
-    if (p.t > 0.3 && p.t < an.end - 0.2 && picked.every(q => Math.abs(q.t - p.t) >= gap)) picked.push(p);
-  picked.sort((a, b) => a.t - b.t);
+  const gap = hard ? 0.095 : 0.44, speed = SPEED(hard), picked = [];
+  const near = t => { let l = 0, h = picked.length; while (l < h) { const m = (l + h) >> 1; if (picked[m].t < t) l = m + 1; else h = m; } return l; };
+  for (const p of [...an.peaks].sort((a, b) => b.power - a.power)) {      // 強い音から順に、近すぎない物を取る
+    if (p.t <= 0.3 || p.t >= an.end - 0.2 || (p.weak && !hard)) continue;
+    const i = near(p.t);
+    if ((!picked[i] || picked[i].t - p.t >= gap) && (!picked[i - 1] || p.t - picked[i - 1].t >= gap)) picked.splice(i, 0, p);
+  }
+  // 左右の位置: 前後 3 秒の中での高低を主に、曲全体での高低を少し。上がれば右、下がれば左へ
   const order = picked.map(p => p.pitch).sort((a, b) => a - b);
   const rank = v => { let l = 0, h = order.length; while (l < h) { const m = (l + h) >> 1; if (order[m] < v) l = m + 1; else h = m; } return l / Math.max(1, order.length - 1); };
-  const notes = [], speed = SPEED(hard);
+  let first = 0, last = 0;
+  const want = picked.map(p => {
+    while (picked[first].t < p.t - 3) first++;
+    while (last < picked.length && picked[last].t <= p.t + 3) last++;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = first; i < last; i++) { lo = Math.min(lo, picked[i].pitch); hi = Math.max(hi, picked[i].pitch); }
+    return 0.1 + 0.8 * (0.65 * (hi > lo ? (p.pitch - lo) / (hi - lo) : 0.5) + 0.35 * rank(p.pitch));
+  });
+  const strong = picked.map(p => p.power).sort((a, b) => a - b)[Math.floor(picked.length * 0.82)];
+  const notes = [];
   let x = 0.5, t = 0;
   picked.forEach((p, i) => {
-    const want = 0.1 + 0.8 * rank(p.pitch), most = speed * (p.t - t);
-    x = clampX(x + Math.max(-most, Math.min(most, want - x))); t = p.t;
-    notes.push({ t, x, big: true });
+    const most = speed * (p.t - t), link = i > 0 && p.t - t < (hard ? 0.27 : 0.62);      // 速いフレーズは帯でつなぐ
+    x = clampX(x + Math.max(-most, Math.min(most, want[i] - x))); t = p.t;
+    notes.push({ t, x, big: true, link, accent: p.power >= strong });
     const next = picked[i + 1], free = (next ? next.t : an.end) - p.t;
-    if (free < 0.75) return;
-    // 次の音まで間があり、音が鳴り続けていれば、線にする
-    const most2 = Math.min(free - 0.3, 2.4);
-    let len = Math.min(p.len || 0, most2);
-    if (an.loud) { const here = an.loud[Math.min(an.loud.length - 1, p.f + 2)]; while (len < most2 && an.loud[Math.floor((p.t + len) * an.per)] > here * 0.5) len += 0.1; }
-    if (len < 0.6) return;
-    const step = hard ? 0.18 : 0.3, count = Math.floor(len / step), dir = x < 0.5 ? 1 : -1, from = x;
+    if (free < 0.55) return;
+    // 伸ばす音は長い帯にする。鳴っている長さだけ伸ばし、次の音のほうへ寄っていく
+    const top = Math.min(free - 0.15, 3);
+    let len = Math.min(p.len || 0, top);
+    if (an.loud) { const here = an.loud[Math.min(an.loud.length - 1, p.f + 2)]; while (len < top && an.loud[Math.floor((p.t + len) * an.per)] > here * 0.55) len += 0.1; }
+    if (len < 0.45) return;
+    const step = 0.15, count = Math.floor(len / step), from = x, to = next ? want[i + 1] : 0.5;
+    const move = Math.max(-len * speed * 0.6, Math.min(len * speed * 0.6, to - from));
     for (let j = 1; j <= count; j++) {
-      x = clampX(from + dir * Math.min(0.35, len * speed * 0.3) * Math.sin(Math.PI / 2 * j / count));
+      const q = j / count;
+      x = clampX(from + move * q * q * (3 - 2 * q));
       t = p.t + j * step;
       notes.push({ t, x, big: false });
     }
@@ -357,7 +374,7 @@ function start(song, hard) {
 function quit() { if (bus) bus.disconnect(); bus = null; if (ac) ac.resume(); menu(); }
 const now = () => ac.currentTime - P.t0 - (ac.outputLatency || ac.baseLatency || 0);
 const lineY = () => H - Math.max(84, H * 0.18);
-const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.9 : 1.4);      // 受ける幅の半分
+const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.7 : 1.3);      // 受ける幅の半分
 function judge(n, t) {
   const d = touches.size ? Math.abs(catcher - n.x * W) : Infinity;      // 指が画面にある間だけ受ける
   if (d > half() + 14) return false;
@@ -563,7 +580,7 @@ function play(dt) {
   g.lineCap = "round";
   for (let i = 1; i < N.length; i++) {
     const a = N[i - 1], b = N[i];
-    if (b.big || b.t - t > ahead || a.t - t < -0.12) continue;
+    if ((b.big && !b.link) || b.t - t > ahead || a.t - t < -0.12) continue;
     for (const [w, o, c] of [[26, 0.12, P.a], [12, 0.28, P.a], [2, 0.8, "#fff"]]) { g.strokeStyle = c; g.globalAlpha = o; g.lineWidth = w; g.beginPath(); g.moveTo(a.x * W, Y(a)); g.lineTo(b.x * W, Y(b)); g.stroke(); }
   }
   g.globalAlpha = 1;
@@ -573,9 +590,10 @@ function play(dt) {
     if (n.done) continue;
     const x = n.x * W, y = Y(n);
     if (!n.big) { g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); continue; }
-    g.globalAlpha = 0.7; orb(x, y, 34, P.a); g.globalAlpha = 1;
-    g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 15, 0, 7); g.stroke();
-    g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill();
+    const k = n.accent ? 1.35 : n.link ? 0.75 : 1;      // 強い音は大きく、フレーズの中の音は小さく
+    g.globalAlpha = 0.7; orb(x, y, 34 * k, n.accent ? P.b : P.a); g.globalAlpha = 1;
+    g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 15 * k, 0, 7); g.stroke();
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y, 7 * k, 0, 7); g.fill();
   }
   rings = rings.filter(r => (r.age += dt) < 0.4);
   for (const r of rings) { g.globalAlpha = 1 - r.age / 0.4; g.strokeStyle = P.a; g.lineWidth = 3; g.beginPath(); g.ellipse(r.x, r.y, 18 + r.age * 190, 10 + r.age * 90, 0, 0, 7); g.stroke(); }
