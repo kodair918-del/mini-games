@@ -102,6 +102,7 @@ const SCALE = [0, 2, 3, 5, 7, 8, 10];
 const midi = (root, d) => root + SCALE[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7);
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 const clampX = x => Math.min(0.92, Math.max(0.08, x));
+const SPEED = hard => hard ? 0.8 : 0.45;      // 光が横に動く速さの上限 (画面の幅 / 秒)
 
 function chart(song, hard) {
   const step = 30 / song.bpm, notes = [], tones = [];
@@ -125,6 +126,7 @@ function chart(song, hard) {
     }
   });
   notes.sort((a, b) => a.t - b.t);
+  for (let i = 1; i < notes.length; i++) { const a = notes[i - 1], most = SPEED(hard) * (notes[i].t - a.t); notes[i].x = a.x + Math.max(-most, Math.min(most, notes[i].x - a.x)); }
   return { notes, tones, step, end: (song.mel.length * 8 + 12) * step };
 }
 
@@ -192,7 +194,7 @@ function fileChart(an, hard) {
   picked.sort((a, b) => a.t - b.t);
   const order = picked.map(p => p.pitch).sort((a, b) => a - b);
   const rank = v => { let l = 0, h = order.length; while (l < h) { const m = (l + h) >> 1; if (order[m] < v) l = m + 1; else h = m; } return l / Math.max(1, order.length - 1); };
-  const notes = [], speed = hard ? 1.2 : 0.75;      // 指が追える速さ (画面の幅 / 秒)
+  const notes = [], speed = SPEED(hard);
   let x = 0.5, t = 0;
   picked.forEach((p, i) => {
     const want = 0.1 + 0.8 * rank(p.pitch), most = speed * (p.t - t);
@@ -334,6 +336,9 @@ function beat(k) {      // 内蔵の曲の、k 番目の 8 分音符の伴奏
 // ---- 進行 ----
 let state = "menu", P = null, mine = null, sparks = [], rings = [], glow = 0;
 const touches = new Map();
+// 受け皿は指の動きにあわせて動く (指の下に来なくていい)。指を少し動かすだけで届くように、動きは大きめ
+const GAIN = 1.4;
+let catcher = 0;
 const best = key => { try { return +(localStorage.getItem("nazori/" + key) || 0); } catch { return 0; } };
 const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard ? "h" : "e");
 function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidden = s !== "result"; $("x").hidden = s !== "play"; }
@@ -346,16 +351,15 @@ function start(song, hard) {
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
-  touches.clear(); sparks = []; rings = [];
+  touches.clear(); sparks = []; rings = []; catcher = W / 2;
   show("play");
 }
 function quit() { if (bus) bus.disconnect(); bus = null; if (ac) ac.resume(); menu(); }
 const now = () => ac.currentTime - P.t0 - (ac.outputLatency || ac.baseLatency || 0);
 const lineY = () => H - Math.max(84, H * 0.18);
-const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.8 : 1.25);      // 受ける幅の半分
+const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.9 : 1.4);      // 受ける幅の半分
 function judge(n, t) {
-  let d = Infinity;
-  for (const p of touches.values()) d = Math.min(d, Math.abs(p.x - n.x * W));
+  const d = touches.size ? Math.abs(catcher - n.x * W) : Infinity;      // 指が画面にある間だけ受ける
   if (d > half() + 14) return false;
   const good = d > half() * 0.75;
   good ? P.good++ : P.perfect++;
@@ -549,11 +553,11 @@ function play(dt) {
   const line = g.createLinearGradient(0, 0, W, 0);
   line.addColorStop(0, "transparent"); line.addColorStop(0.2, P.a); line.addColorStop(0.8, P.b); line.addColorStop(1, "transparent");
   g.fillStyle = line; g.globalAlpha = 0.25 + 0.35 * glow; g.fillRect(0, ly - 6, W, 12); g.globalAlpha = 1; g.fillRect(0, ly - 1, W, 2);
-  // 指の受け皿
-  for (const p of touches.values()) {
-    const h = half();
-    g.globalAlpha = 0.45; orb(p.x, ly, h * 1.5, P.a); g.globalAlpha = 1;
-    g.fillStyle = "#fff"; g.beginPath(); g.roundRect(p.x - h, ly - 3, h * 2, 6, 3); g.fill();
+  // 受け皿。指を離している間は薄い
+  {
+    const h = half(), on = touches.size > 0;
+    g.globalAlpha = on ? 0.45 : 0.15; orb(catcher, ly, h * 1.5, P.a); g.globalAlpha = on ? 1 : 0.4;
+    g.fillStyle = "#fff"; g.beginPath(); g.roundRect(catcher - h, ly - 4, h * 2, 8, 4); g.fill(); g.globalAlpha = 1;
   }
   // 帯 (つながった光)
   g.lineCap = "round";
@@ -583,13 +587,18 @@ function play(dt) {
   g.fillStyle = line; g.fillRect(0, 0, W * Math.min(1, Math.max(0, t / P.c.end)), 3);
   g.font = font(22, 700); g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(String(P.score).padStart(7, "0"), 16, 32);
   if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
-  if (t < 0) text("光が線に来る所へ、指を置く", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
+  if (t < 0) text("どこでも指を置いて、左右に動かす", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
 }
 
 // ---- 指とマウス ----
 const at = e => ({ x: e.clientX, y: e.clientY });
 addEventListener("pointerdown", e => { if (ac) ac.resume(); touches.set(e.pointerId, at(e)); });
-addEventListener("pointermove", e => { if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e)); });
+addEventListener("pointermove", e => {
+  const was = touches.get(e.pointerId);
+  if (!was) return;
+  if (state === "play") catcher = Math.min(W, Math.max(0, catcher + (e.clientX - was.x) * GAIN));
+  touches.set(e.pointerId, at(e));
+});
 addEventListener("pointerup", e => {
   touches.delete(e.pointerId);
   if (state === "play" && P.still > 1 && e.target !== $("x")) start(P.song, P.hard);      // 指を離した時なら、iPhone も音を出させてくれる
