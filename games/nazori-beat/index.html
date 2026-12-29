@@ -79,7 +79,7 @@ a{color:#9fe8ff}
   <div id="rank"></div>
   <div id="score"></div>
   <div id="record"></div>
-  <div class="stats"><div>PERFECT<b id="sp"></b></div><div>GOOD<b id="sg"></b></div><div>MISS<b id="sm"></b></div><div>COMBO<b id="sc"></b></div></div>
+  <div class="stats"><div>EXCELLENT<b id="se" style="color:#ffe08a"></b></div><div>PERFECT<b id="sp"></b></div><div>GOOD<b id="sg"></b></div><div>MISS<b id="sm"></b></div><div>COMBO<b id="sc"></b></div></div>
   <div class="row"><button class="pill main" id="again">もう一度</button><button class="pill" id="back">曲を選ぶ</button></div>
 </main>
 <button id="x" hidden aria-label="やめる">✕</button>
@@ -459,7 +459,7 @@ function start(song, hard, keep) {
   const c = song.an ? fileChart(song.an, hard) : chart(song, hard);
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
-  P.notes = lanes(c.notes, +hard); P.units = P.notes.reduce((a, n) => a + 1 + (n.type !== "tap" || n.flick ? 1 : 0), 0); P.points = 0; P.flash = [0, 0, 0, 0];
+  P.notes = lanes(c.notes, +hard); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length; P.flash = [0, 0, 0, 0];
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
   show("play");
@@ -515,7 +515,7 @@ function stopRun() {
   $("rank").textContent = rankOf(me.total / me.count);
   $("score").textContent = me.total.toLocaleString();
   $("record").textContent = me.total > old ? "NEW RECORD" : "BEST " + old.toLocaleString();
-  $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
+  $("se").textContent = P.ex; $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
   $("result").style.cssText = "--a:#ffe08a;--b:#ff5f9e";
   P.endless = true; run = null;
   show("result");
@@ -523,7 +523,7 @@ function stopRun() {
 const now = () => ac.currentTime - P.t0 - (ac.outputLatency || ac.baseLatency || 0);
 const lineY = () => H - Math.max(84, H * 0.18);
 const PERFECT = 0.07, GOOD = 0.15;
-const tail = n => n.type !== "tap" || !!n.flick;      // 2 回目の判定があるか
+const tail = n => n.type === "hold" || !!n.flick;      // 触った後も続きがあるか
 const laneX = l => (l + 0.5) * W / 4;
 function count(kind, t, lane) {
   if (kind === "MISS") { P.miss++; P.combo = 0; }
@@ -532,16 +532,20 @@ function count(kind, t, lane) {
     P.points += kind === "GOOD" ? 0.6 : 1; P.combo++; P.max = Math.max(P.max, P.combo);
     const x = laneX(lane), y = lineY();
     rings.push({ x, y, age: 0 }); glow = 1; P.flash[lane] = 1;
-    hiss(ac.currentTime, 0.035, 0.3, 4500); tone(ac.currentTime, 1600, 0.05, "triangle", 0.12);
     for (let i = 0; i < 10; i++) sparks.push({ x, y, vx: (Math.random() - 0.5) * 320, vy: -80 - Math.random() * 280, life: 0.5, c: i % 2 ? P.a : P.b });
   }
-  P.msg = kind; P.msgAt = t;
-  P.score = Math.round(1e6 * P.points / Math.max(1, P.units));
+  P.msg = kind; P.msgAt = t; tally();
 }
-const end = (n, ok, t) => {
-  n.state = 2; count(ok ? "PERFECT" : "MISS", t, n.to);
-  if (ok && n.flick) tone(ac.currentTime, 700, 0.14, "sawtooth", 0.1, n.flick === "down" ? 300 : 2400);      // 払った音
-};
+const tally = () => P.score = Math.round(1e6 * P.points / Math.max(1, P.units) + 1e5 * P.ex / Math.max(1, P.flicks));
+// 払えた: エクセレントの追加点。払わなくても減らない
+function bonus(n, t) {
+  n.state = 2; P.ex++; P.msg = "EXCELLENT"; P.msgAt = t; glow = 1; P.flash[n.to] = 1; tally();
+  const x = laneX(n.to), y = lineY();
+  rings.push({ x, y, age: 0 });
+  for (let i = 0; i < 16; i++) sparks.push({ x, y, vx: (Math.random() - 0.5) * 420, vy: -150 - Math.random() * 360, life: 0.6, c: i % 2 ? "#ffe08a" : "#fff" });
+}
+// 長押しの終わりの判定は 1 回だけ
+const release = (n, ok, t) => { if (!n.released) { n.released = true; count(ok ? "PERFECT" : "MISS", t, n.to); } };
 function down(f) {      // 指が触れた
   const t = now(), l = f.x / (W / 4);
   let hit = null, far = Infinity;
@@ -558,14 +562,17 @@ function down(f) {      // 指が触れた
 }
 function move(f) {
   const n = f.note;
-  if (!n || n.state !== 1) return;
+  if (!n || n.state !== 1 || !n.flick) return;
   const t = now();
   if (n.type === "slide") {      // 横へ一瞬払う
-    if ((n.flick === "right" ? f.x - f.refx : f.refx - f.x) > Math.min(32, W * 0.08)) end(n, true, t);
-  } else if (n.flick) {
-    // 終わりの少し前から、払った向きを見る。それより前の上下の動きは数えない
-    if (t < n.end - 0.16) f.ref = f.y;
-    else if ((n.flick === "up" ? f.ref - f.y : f.y - f.ref) > 20 && (n.type === "tap" || Math.abs(f.x - laneX(n.to)) < W * 0.2)) end(n, true, t);
+    if ((n.flick === "right" ? f.x - f.refx : f.refx - f.x) > Math.min(32, W * 0.08)) bonus(n, t);
+    return;
+  }
+  // 終わりの少し前から、払った向きを見る。それより前の上下の動きは数えない
+  if (t < n.end - 0.16) f.ref = f.y;
+  else if ((n.flick === "up" ? f.ref - f.y : f.y - f.ref) > 20) {
+    if (n.type === "hold") release(n, true, t);
+    bonus(n, t);
   }
 }
 function up(f) {
@@ -574,8 +581,8 @@ function up(f) {
   const t = now();
   move(f);
   if (n.state !== 1) return;
-  if (n.type === "tap") end(n, false, t);
-  else end(n, !n.flick && t >= n.end - 0.18, t);      // 早く離したら失敗
+  if (n.type === "hold") release(n, t >= n.end - 0.18, t);      // 早く離したら失敗
+  n.state = 2;
 }
 function update() {
   if (state !== "play") return;
@@ -590,14 +597,15 @@ function update() {
   const t = now(), N = P.notes;
   for (let i = P.next; i < N.length && N[i].t - t < 0; i++) {
     const n = N[i];
-    if (n.state === 0 && t > n.t + GOOD) { n.state = 2; count("MISS", t, n.lane); if (tail(n)) count("MISS", t, n.lane); }
+    if (n.state === 0 && t > n.t + GOOD) { n.state = 2; count("MISS", t, n.lane); if (n.type === "hold") count("MISS", t, n.lane); }
     if (n.state !== 1) continue;
     const f = [...touches.values()].find(v => v.note === n);
     if (f) move(f);
     if (n.state !== 1) continue;
-    if (n.flick) { if (t > n.end + 0.28) end(n, false, t); }
-    else if (n.type === "hold") { if (t >= n.end) end(n, !!f, t); }
-    else if (t > n.end + 0.2) end(n, false, t);
+    if (n.type === "hold") {
+      if (t >= n.end) { release(n, !!f, t); if (!n.flick || !f) n.state = 2; }
+      if (t > n.end + 0.28) n.state = 2;
+    } else if (t > n.t + 0.35) n.state = 2;      // 払わなかった。そのまま消える
   }
   while (P.next < N.length && N[P.next].state === 2) P.next++;
   if (t > P.c.end && !P.over) run ? advance() : finish();
@@ -609,7 +617,7 @@ function finish() {
   $("rank").textContent = rankOf(s);
   $("score").textContent = s.toLocaleString();
   $("record").textContent = record ? "NEW RECORD" : "BEST " + best(P.key).toLocaleString();
-  $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
+  $("se").textContent = P.ex; $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
   $("result").style.cssText = `--a:${P.a};--b:${P.b}`;
   show("result");
 }
@@ -889,7 +897,7 @@ function play(dt) {
   g.fillStyle = "rgba(255,224,138,.6)"; for (const q of P.c.chorus) g.fillRect(W * q[0] / P.c.end, 0, W * (q[1] - q[0]) / P.c.end, 6);
   g.fillStyle = line; g.fillRect(0, 0, W * Math.min(1, Math.max(0, t / P.c.end)), 3);
   g.font = font(22, 700); g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(String(P.score).padStart(7, "0"), 16, 32);
-  if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
+  if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "EXCELLENT" ? "#ffe08a" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
   if (run) text(run.count + 1 + "曲目　Lv." + (1 + Math.round(P.hard * 7)), 16 + 52, 56, 12, "rgba(255,255,255,.65)", 600);
   if (P.card && t < -0.3) {
     const c = P.card, y = H * 0.3;
