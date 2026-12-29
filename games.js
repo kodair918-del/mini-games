@@ -3,7 +3,7 @@ const GAMES = [
  {
   "shelf": false,
   "slug": "nazori-beat",
-  "title": "なぞりビート",
+  "title": "おとはね",
   "desc": "4 列と反射モードのリズムゲーム",
   "type": "html",
   "controls": "スマホは指、PC はマウス",

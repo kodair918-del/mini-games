@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-<title>なぞりビート</title>
-<meta name="description" content="なぞりビート: ブラウザで遊べる無料のリズムゲーム。自分の曲や MIDI でも遊べます。遊戯室の作品。">
+<title>おとはね</title>
+<meta name="description" content="おとはね: ブラウザで遊べる無料のリズムゲーム。自分の曲や MIDI でも遊べます。遊戯室の作品。">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;background:#05040d;color:#fff;font-family:"Avenir Next",system-ui,"Hiragino Sans",sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -39,6 +39,8 @@ a{color:#9fe8ff}
 #modes .pill{flex:1;padding-left:0;padding-right:0;opacity:.55}
 #modes .pill.on{opacity:1;background:linear-gradient(120deg,#7df2ff,#a78bfa);color:#14102a}
 .pill.oni{color:#ff6b8b;border-color:rgba(255,107,139,.5)}
+#autosw{flex:none;margin-bottom:14px}
+#autosw.on{background:#ffe08a;color:#14102a}
 #modenote{flex:none;margin:6px 0 14px;font-size:12px;opacity:.6;text-align:center}
 #list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #endless{width:100%;text-align:left;display:block;background:linear-gradient(120deg,rgba(125,243,255,.22),rgba(255,122,195,.26))}
@@ -63,8 +65,8 @@ a{color:#9fe8ff}
 <body>
 <canvas id="c"></canvas>
 <main id="menu" class="screen">
-  <h1>なぞりビート</h1>
-  <p class="en">TRACE THE LIGHT</p>
+  <h1>おとはね</h1>
+  <p class="en">OTOHANE</p>
   <section id="mine" class="card" style="--a:#7df3ff;--b:#ff7ac3">
     <button id="pick"><div class="head"><div class="disc"></div><div style="min-width:0"><div class="name" id="fname">自分の曲で遊ぶ</div><div class="sub" id="fsub">曲か MIDI のファイルを選ぶと、光を自動で作る</div></div></div></button>
     <div class="bar" id="prog" hidden><i></i></div>
@@ -74,6 +76,7 @@ a{color:#9fe8ff}
   <p id="msg"></p>
   <div id="modes"><button class="pill" type="button" data-mode="tap">タップ</button><button class="pill" type="button" data-mode="normal">普通</button><button class="pill" type="button" data-mode="smooth">滑らか</button><button class="pill" type="button" data-mode="bounce">反射</button></div>
   <div id="modenote"></div>
+  <button id="autosw" class="pill" type="button" aria-pressed="false">オート：オフ</button>
   <button id="endless" class="card" style="--a:#ffe08a;--b:#ff5f9e"><div class="head"><div class="disc"></div><div><div class="name">∞ 無限モード</div><div class="sub" id="esub"></div></div></div></button>
   <section class="card">
     <form id="find" action="."><input id="q" type="search" enterkeyhint="search" placeholder="曲名（ローマ字か英語）" autocomplete="off"><button class="pill">探す</button></form>
@@ -225,6 +228,7 @@ function smooth(big, level, beat) {
   return out.sort((a, b) => a.t - b.t);
 }
 // 遊ぶモード。覚えておく
+let autoOn = false;      // 開き直すたびにオフから
 const MODES = { tap: "タップ", normal: "普通", smooth: "滑らか", bounce: "反射" };
 const MODE_NOTE = { tap: "伸ばしなし。叩くだけ", normal: "長押しあり", smooth: "指を置いたまま滑る", bounce: "歪な通路。壁に当たる瞬間にタップ" };
 let mode = "normal", holdOn = true;
@@ -762,7 +766,7 @@ function start(song, hard, keep) {
   bus = ac.createGain(); bus.connect(out);
   const base = Math.min(1, +hard);      // 鬼 (2) の元になる譜面は難
   const c = song.an ? fileChart(song.an, base) : chart(song, base);
-  P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
+  P = { auto: autoOn, still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   const mid = (c.beats?.length || 0) >> 1;
   const beat = c.beats?.[mid + 1] - c.beats?.[mid] || 0.45;
@@ -806,7 +810,7 @@ function play1st(song, card) {
 }
 async function advance() {
   const me = run, s = P.score;
-  P.over = true; me.total += s; me.count++;
+  P.over = true; me.total += s; me.count++; if (P.auto) me.auto = true;
   const card = { title: P.song.name, score: s, count: me.count, total: me.total };
   const song = await me.next;
   if (run !== me) return;
@@ -817,11 +821,11 @@ function stopRun() {
   const me = run, old = +(localStorage.getItem("nazori/endless") || 0);
   if (!me || !me.count) return quit();
   if (bus) bus.disconnect(); bus = null;
-  if (me.total > old) try { localStorage.setItem("nazori/endless", me.total); localStorage.setItem("nazori/endless-count", me.count); } catch {}
+  if (!me.auto && me.total > old) try { localStorage.setItem("nazori/endless", me.total); localStorage.setItem("nazori/endless-count", me.count); } catch {}
   $("rname").textContent = "無限モード　" + me.count + "曲";
   $("rank").textContent = rankOf(me.total / me.count);
   $("score").textContent = me.total.toLocaleString();
-  $("record").textContent = me.total > old ? "NEW RECORD" : "BEST " + old.toLocaleString();
+  $("record").textContent = !me.auto && me.total > old ? "NEW RECORD" : "BEST " + old.toLocaleString();
   $("se").textContent = P.ex; $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
   $("result").style.cssText = "--a:#ffe08a;--b:#ff5f9e";
   P.endless = true; run = null;
@@ -853,7 +857,23 @@ function bonus(n, t) {
 }
 // 長押しの終わりの判定は 1 回だけ
 const release = (n, ok, t) => { if (!n.released) { n.released = true; count(ok ? "PERFECT" : "MISS", t, n.to); } };
+function autoPlay(t) {
+  for (let i = P.next; i < P.notes.length && P.notes[i].t <= t; i++) {
+    const n = P.notes[i];
+    if (n.state === 0) {
+      n.res = true; count("PERFECT", t, n.lane);
+      if (n.linkable) { P.ex++; P.msg = "EXCELLENT"; tally(); }
+      if (n.type === "hold") n.state = 1;
+      else if (n.flick) bonus(n, t);
+      else n.state = 2;
+    } else if (n.state === 1 && t >= n.end) {
+      release(n, true, t);
+      if (n.flick) bonus(n, t); else n.state = 2;
+    }
+  }
+}
 function down(f) {      // 指が触れた
+  if (P.auto) return;
   const t = now(), l = f.x / (W / 4);
   if (P.bounce) {      // 反射モードは、画面のどこでもいい
     for (const h of P.notes) if (h.state === 1 && t <= h.end + 0.1) h.last = t;
@@ -950,6 +970,7 @@ function update() {
   const M = P.song.midi;
   if (M) while (P.mi < M.length && P.t0 + M[P.mi].t < ac.currentTime + 0.25) { const n = M[P.mi++], at = P.t0 + n.t; if (at > ac.currentTime - 0.05) play1(n, at); }
   const t = now(), N = P.notes;
+  if (P.auto) autoPlay(t);
   for (let i = P.next; i < N.length && N[i].t - t < 0; i++) {
     const n = N[i];
     if (n.state === 0 && t > n.t + GOOD) { n.state = 2; count("MISS", t, n.lane); if (n.type === "hold") count("MISS", t, n.lane); }
@@ -967,9 +988,9 @@ function update() {
   if (t > P.c.end && !P.over) run ? advance() : finish();
 }
 function finish() {
-  const s = P.score, record = s > best(P.key);
+  const s = P.score, record = !P.auto && s > best(P.key);
   if (record) try { localStorage.setItem("nazori/" + P.key, s); } catch {}
-  $("rname").textContent = P.song.name + "　" + (P.hard > 1 ? "鬼" : P.hard ? "難" : "簡");
+  $("rname").textContent = P.song.name + "　" + (P.hard > 1 ? "鬼" : P.hard ? "難" : "簡") + (P.auto ? "（オート）" : "");
   $("rank").textContent = rankOf(s);
   $("score").textContent = s.toLocaleString();
   $("record").textContent = record ? "NEW RECORD" : "BEST " + best(P.key).toLocaleString();
@@ -1146,6 +1167,7 @@ for (const b of $("modes").children) b.onclick = () => {
   showMode(); menu();
 };
 showMode();
+$("autosw").onclick = () => { autoOn = !autoOn; $("autosw").textContent = "オート：" + (autoOn ? "オン" : "オフ"); $("autosw").classList.toggle("on", autoOn); $("autosw").setAttribute("aria-pressed", autoOn); };
 $("back").onclick = quit;
 $("x").onclick = () => run && run.count ? stopRun() : quit();
 
@@ -1281,6 +1303,7 @@ function play(dt) {
   g.fillStyle = line; g.fillRect(0, 0, W * Math.min(1, Math.max(0, t / P.c.end)), 3);
   g.font = font(22, 700); g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(String(P.score).padStart(7, "0"), 16, 32);
   if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "EXCELLENT" ? "#ffe08a" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
+  if (P.auto) text("オート", W / 2, 32, 13, "#ffe08a", 700);
   if (run) text(run.count + 1 + "曲目　Lv." + (1 + Math.round(P.hard * 7)), 16 + 52, 56, 12, "rgba(255,255,255,.65)", 600);
   if (P.card && t < -0.3) {
     const c = P.card, y = H * 0.3;
