@@ -552,6 +552,15 @@ function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidde
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
 // keep: 音の仕組みを作り直さない (無限モードで次の曲へ行く時。触っていないと iPhone は新しい音を出せない)
+// タップ・普通モードのつながり: 近い音を 4 つまで線で結ぶ。滑らせれば PERFECT、1 つずつ叩けば EXCELLENT
+function link(notes, beat) {
+  let size = 1;
+  for (let i = 1; i < notes.length; i++) {
+    const n = notes[i], prev = notes[i - 1], dt = n.t - prev.end;
+    if (!n.chain && size < 4 && prev.type === "tap" && n.type === "tap" && !n.pair && !prev.pair && notes[i + 1]?.pair !== n && dt > 0.05 && dt <= Math.max(0.3, beat * 1.05) && Math.abs(n.lane - prev.lane) <= 1) n.chain = prev;
+    size = n.chain === prev ? size + 1 : 1;
+  }
+}
 function start(song, hard, keep) {
   audio(!keep);
   if (bus) bus.disconnect();
@@ -560,7 +569,8 @@ function start(song, hard, keep) {
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   const mid = (c.beats?.length || 0) >> 1;
-  P.notes = lanes(c.notes, +hard, c.beats?.[mid + 1] - c.beats?.[mid] || 0.45); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length; P.flash = [0, 0, 0, 0];
+  const beat = c.beats?.[mid + 1] - c.beats?.[mid] || 0.45;
+  P.notes = lanes(c.notes, +hard, beat); P.slide = mode === "smooth"; if (!P.slide) link(P.notes, beat); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length + (P.slide ? 0 : P.notes.filter(n => n.chain).length); P.flash = [0, 0, 0, 0];      // flicks は EXCELLENT を取れる数
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
   show("play");
@@ -658,6 +668,7 @@ function down(f) {      // 指が触れた
   }
   if (!hit) return;
   count(far < PERFECT ? "PERFECT" : "GOOD", t, hit.lane);
+  if (hit.chain && !P.slide && far < PERFECT) { P.ex++; P.msg = "EXCELLENT"; tally(); }      // つながりを叩いた
   if (!tail(hit)) { hit.state = 2; return; }
   hit.state = 1; f.note = hit; f.ref = f.y; f.refx = f.x;
 }
@@ -997,13 +1008,16 @@ function play(dt) {
     let x = laneX(n.lane), y = Y(n.t), px = laneX(n.chain.to), py = Y(n.chain.end);
     if (py > ly && py > y) { const k = Math.min(1, (py - ly) / (py - y)); px += (x - px) * k; py += (y - py) * k; }
     if (mode === "smooth" && n.chain.end <= t && n.t > t) { g.fillStyle = "#fff"; g.beginPath(); g.arc(px, Math.min(ly, py), 11, 0, 7); g.fill(); }      // 指を置く位置
+    if (!P.slide && n.chain.type !== "hold") {      // 叩くと追加点のつながり: 長押しと間違えないように、細い金の線
+      g.strokeStyle = "#ffe08a"; g.lineWidth = 4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); continue;
+    }
     g.strokeStyle = colors.hold; g.globalAlpha = 0.35; g.lineWidth = lw * 0.4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
     g.globalAlpha = 0.9; g.lineWidth = 3; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
   }
   for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {
     const n = N[i];
     if (n.state === 2) continue;
-    const color = n.chain && n.type === "tap" ? colors.hold : colors[n.type];      // つながりは長押しと同じ緑
+    const color = n.chain && n.type === "tap" && (P.slide || n.chain.type === "hold") ? colors.hold : colors[n.type];      // つながりは長押しと同じ緑
     let x = laneX(n.lane), y = Y(n.t);
     const ex = laneX(n.to), ey = Y(n.end);
     if (n.state === 1) {      // 押している間は、頭が線に残る
