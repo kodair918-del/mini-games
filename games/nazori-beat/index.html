@@ -34,6 +34,9 @@ a{color:#9fe8ff}
 #find{display:flex;gap:8px}
 #q{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 14px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
 #find .pill{flex:none;padding:10px 16px}
+#list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
+#endless{width:100%;text-align:left;display:block;background:linear-gradient(120deg,rgba(125,243,255,.22),rgba(255,122,195,.26))}
+#endless .head{margin:0}
 #list button{display:block;width:100%;background:none;text-align:left;padding:11px 2px;border-bottom:1px solid rgba(255,255,255,.09)}
 #list button:last-child{border-bottom:0}
 #list button div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -63,6 +66,7 @@ a{color:#9fe8ff}
     <p id="credit" hidden></p>
   </section>
   <p id="msg"></p>
+  <button id="endless" class="card" style="--a:#ffe08a;--b:#ff5f9e"><div class="head"><div class="disc"></div><div><div class="name">∞ 無限モード</div><div class="sub" id="esub"></div></div></div></button>
   <section class="card">
     <form id="find" action="."><input id="q" type="search" enterkeyhint="search" placeholder="曲名（ローマ字か英語）" autocomplete="off"><button class="pill">探す</button></form>
     <div id="list"></div>
@@ -102,7 +106,7 @@ const SCALE = [0, 2, 3, 5, 7, 8, 10];
 const midi = (root, d) => root + SCALE[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7);
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 const clampX = x => Math.min(0.92, Math.max(0.08, x));
-const SPEED = hard => hard ? 1.7 : 0.55;      // 光が横に動く速さの上限 (画面の幅 / 秒)
+const SPEED = level => 0.55 + 1.15 * level;      // 光が横に動く速さの上限 (画面の幅 / 秒)
 
 function chart(song, hard) {
   const step = 30 / song.bpm, notes = [], tones = [];
@@ -195,10 +199,10 @@ async function analyse(buf, progress) {
   return { peaks, loud, energy, per: rate / HOP, end: buf.duration };
 }
 function fileChart(an, hard) {
-  const gap = hard ? 0.095 : 0.44, speed = SPEED(hard), picked = [], chorus = findChorus(an);
+  const gap = 0.44 - 0.345 * hard, speed = SPEED(hard), picked = [], chorus = findChorus(an);
   const near = t => { let l = 0, h = picked.length; while (l < h) { const m = (l + h) >> 1; if (picked[m].t < t) l = m + 1; else h = m; } return l; };
   for (const p of [...an.peaks].sort((a, b) => b.power - a.power)) {      // 強い音から順に、近すぎない物を取る
-    if (p.t <= 0.3 || p.t >= an.end - 0.2 || (p.weak && !hard)) continue;
+    if (p.t <= 0.3 || p.t >= an.end - 0.2 || (p.weak && hard < 0.5)) continue;
     const i = near(p.t), least = inside(chorus, p.t) ? gap * 0.75 : gap;
     if ((!picked[i] || picked[i].t - p.t >= least) && (!picked[i - 1] || p.t - picked[i - 1].t >= least)) picked.splice(i, 0, p);
   }
@@ -218,7 +222,7 @@ function fileChart(an, hard) {
   const notes = [];
   let x = 0.5, t = 0;
   picked.forEach((p, i) => {
-    const most = speed * (p.t - t), link = i > 0 && p.t - t < (hard ? 0.27 : 0.62);      // 速いフレーズは帯でつなぐ
+    const most = speed * (p.t - t), link = i > 0 && p.t - t < 0.62 - 0.35 * hard;      // 速いフレーズは帯でつなぐ
     x = clampX(x + Math.max(-most, Math.min(most, want[i] - x))); t = p.t;
     notes.push({ t, x, big: true, link, accent: p.power >= strong });
     const next = picked[i + 1], free = (next ? next.t : an.end) - p.t;
@@ -386,8 +390,10 @@ const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard ? "h" : 
 function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidden = s !== "result"; $("x").hidden = s !== "play"; }
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
-function start(song, hard) {
-  audio(true);
+// keep: 音の仕組みを作り直さない (無限モードで次の曲へ行く時。触っていないと iPhone は新しい音を出せない)
+function start(song, hard, keep) {
+  audio(!keep);
+  if (bus) bus.disconnect();
   bus = ac.createGain(); bus.connect(out);
   const c = song.an ? fileChart(song.an, hard) : chart(song, hard);
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
@@ -396,10 +402,65 @@ function start(song, hard) {
   touches.clear(); sparks = []; rings = [];
   show("play");
 }
-function quit() { if (bus) bus.disconnect(); bus = null; if (ac) ac.resume(); menu(); }
+function quit() { run = null; if (bus) bus.disconnect(); bus = null; if (ac) ac.resume(); menu(); }
+
+// ---- 無限モード: おすすめ順に流し、曲が進むほど難しくする ----
+let run = null;
+const level = i => Math.min(1, i / 7);
+const rankOf = s => s >= 950000 ? "S" : s >= 850000 ? "A" : s >= 700000 ? "B" : "C";
+async function getSong(i) {
+  for (let k = 0; k < 4; k++) {      // 読めない曲は飛ばす
+    if (i + k >= playlist.length - 2) await more();
+    const [id, title, , file] = playlist[(i + k) % playlist.length];
+    try {
+      const m = parseMidi(await download(new URL(file || "/uploads/" + id + ".mid", BITMIDI).href)());
+      return { name: title, key: "m:" + id, midi: m.notes, an: midiAnalysis(m), at: i + k };
+    } catch {}
+  }
+  return null;
+}
+async function endless() {
+  if (run) return;
+  audio(true);
+  const me = run = { total: 0, count: 0 };
+  $("esub").textContent = "読み込んでいます…";
+  const song = await getSong(0);
+  if (run !== me) return;
+  if (!song) { run = null; $("msg").textContent = "曲を読み込めませんでした。電波を確かめてください"; return menu(); }
+  play1st(song);
+}
+function play1st(song, card) {
+  start(song, level(run.count), true);
+  run.at = song.at;
+  if (card) { P.card = card; P.t0 = ac.currentTime + 4.5; }      // 次の曲が始まるまでの間に、成績を見せる
+  run.next = getSong(song.at + 1);
+}
+async function advance() {
+  const me = run, s = P.score;
+  P.over = true; me.total += s; me.count++;
+  const card = { title: P.song.name, score: s, count: me.count, total: me.total };
+  const song = await me.next;
+  if (run !== me) return;
+  if (!song) return stopRun();
+  play1st(song, { ...card, next: song.name });
+}
+function stopRun() {
+  const me = run, old = +(localStorage.getItem("nazori/endless") || 0);
+  if (!me || !me.count) return quit();
+  if (bus) bus.disconnect(); bus = null;
+  if (me.total > old) try { localStorage.setItem("nazori/endless", me.total); localStorage.setItem("nazori/endless-count", me.count); } catch {}
+  $("rname").textContent = "無限モード　" + me.count + "曲";
+  $("rank").textContent = rankOf(me.total / me.count);
+  $("score").textContent = me.total.toLocaleString();
+  $("record").textContent = me.total > old ? "NEW RECORD" : "BEST " + old.toLocaleString();
+  $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
+  $("result").style.cssText = "--a:#ffe08a;--b:#ff5f9e";
+  P.endless = true; run = null;
+  show("result");
+}
 const now = () => ac.currentTime - P.t0 - (ac.outputLatency || ac.baseLatency || 0);
 const lineY = () => H - Math.max(84, H * 0.18);
-const half = () => Math.max(34, Math.min(70, W * 0.085)) * (P.hard ? 0.7 : 1.3);      // 受ける幅の半分
+const half = () => Math.max(34, Math.min(70, W * 0.085)) * (1.3 - 0.6 * P.hard);      // 受ける幅の半分
 function judge(n, t) {
   let d = Infinity;
   for (const p of touches.values()) d = Math.min(d, Math.abs(p.x - n.x * W));
@@ -431,13 +492,13 @@ function update() {
   }
   while (P.next < N.length && N[P.next].done) P.next++;
   P.score = Math.round(1e6 * (P.perfect + P.good * 0.6) / Math.max(1, N.length));
-  if (t > P.c.end) finish();
+  if (t > P.c.end && !P.over) run ? advance() : finish();
 }
 function finish() {
   const s = P.score, record = s > best(P.key);
   if (record) try { localStorage.setItem("nazori/" + P.key, s); } catch {}
   $("rname").textContent = P.song.name + "　" + (P.hard ? "むずかしい" : "やさしい");
-  $("rank").textContent = s >= 950000 ? "S" : s >= 850000 ? "A" : s >= 700000 ? "B" : "C";
+  $("rank").textContent = rankOf(s);
   $("score").textContent = s.toLocaleString();
   $("record").textContent = record ? "NEW RECORD" : "BEST " + best(P.key).toLocaleString();
   $("sp").textContent = P.perfect; $("sg").textContent = P.good; $("sm").textContent = P.miss; $("sc").textContent = P.max;
@@ -468,6 +529,8 @@ function menu() {
     $("songs").append(card);
   }
   if (mine) pills($("mrow"), mine);
+  const eb = +(localStorage.getItem("nazori/endless") || 0);
+  $("esub").textContent = eb ? "BEST " + eb.toLocaleString() + "（" + localStorage.getItem("nazori/endless-count") + "曲）" : "おすすめ順に止まらず続く。だんだん難しく";
   show("menu");
 }
 // 曲を読み込んで、光を作る準備をする。get は曲のデータを返す。credit は曲を配っている所
@@ -539,7 +602,35 @@ function midiItem(id, title, page, file = "/uploads/" + id + ".mid") {
   return item(title, "MIDI", () => load(title, "m:" + id, download(new URL(file, BITMIDI).href),
     { from: "MIDI（BitMidi）", links: [[new URL(page, BITMIDI).href, "BitMidi の曲のページ"]] }));
 }
-const picks = () => [note("おすすめ（ボカロ）"), ...PICKS.map(p => midiItem(p[0], p[1], "/" + p[2]))];
+// 決めたおすすめの後ろに、BitMidi の検索結果を足していく。無限モードもこの順に流す
+const playlist = PICKS.map(p => [p[0], p[1]]), extra = [];
+const MORE = [["vocaloid", /^vocaloid - /i, "ボカロ"], ["hatsune miku", /miku/i, "ボカロ"], ["touhou", /touhou/i, "東方"]];
+let source = 0, page = 0, loading = null, reco = true;
+function more() {
+  return loading ||= (async () => {
+    while (source < MORE.length) {
+      const [q, only, head] = MORE[source];
+      let d;
+      try { d = (await (await fetch(BITMIDI + "/api/midi/search?page=" + page + "&q=" + encodeURIComponent(q))).json()).result; } catch { break; }
+      if (++page >= d.pageTotal) { source++; page = 0; }
+      const got = d.results.filter(m => only.test(m.name) && !playlist.some(p => p[0] === m.id));
+      if (!got.length) continue;
+      const added = [];
+      if (extra.at(-1)?.head !== head) added.push({ head });
+      for (const m of got) {
+        const title = m.name.replace(/\.midi?$/i, "").replace(/^(vocaloid|hatsune miku) - /i, "");
+        playlist.push([m.id, title, m.url, m.downloadUrl]); added.push({ id: m.id, title, url: m.url, file: m.downloadUrl });
+      }
+      extra.push(...added);
+      if (reco) $("list").append(...added.map(row));
+      break;
+    }
+    loading = null;
+  })();
+}
+const row = x => x.head ? note("もっと（" + x.head + "）") : midiItem(x.id, x.title, x.url, x.file);
+const picks = () => [note("おすすめ（ボカロ）"), ...PICKS.map(p => midiItem(p[0], p[1], "/" + p[2])), ...extra.map(row)];
+$("list").addEventListener("scroll", () => { const l = $("list"); if (reco && l.scrollTop + l.clientHeight > l.scrollHeight - 160) more(); });
 async function midiFound(q) {
   if (!q) return [];
   const d = await (await fetch(BITMIDI + "/api/midi/search?page=0&q=" + encodeURIComponent(q))).json();
@@ -556,6 +647,7 @@ async function jamendoFound(q) {
 }
 async function search(q) {
   const mineNo = ++asked;
+  reco = !q;
   $("list").replaceChildren(note("探しています…"));
   const got = await Promise.allSettled([midiFound(q), jamendoFound(q)]);
   if (mineNo !== asked) return;
@@ -568,10 +660,12 @@ async function search(q) {
   $("list").replaceChildren(...(out.length ? out : [note("見つかりませんでした。英語かローマ字で試してください（例: senbonzakura）")]));
 }
 $("list").replaceChildren(...picks());
+more();
 $("find").onsubmit = e => { e.preventDefault(); $("q").blur(); search($("q").value.trim()); };
-$("again").onclick = () => start(P.song, P.hard);
+$("again").onclick = () => P.endless ? endless() : start(P.song, P.hard);
+$("endless").onclick = endless;
 $("back").onclick = quit;
-$("x").onclick = quit;
+$("x").onclick = () => run && run.count ? stopRun() : quit();
 
 // ---- 絵 ----
 function orb(x, y, r, color) {
@@ -651,7 +745,17 @@ function play(dt) {
   g.fillStyle = line; g.fillRect(0, 0, W * Math.min(1, Math.max(0, t / P.c.end)), 3);
   g.font = font(22, 700); g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(String(P.score).padStart(7, "0"), 16, 32);
   if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
-  if (t < 0) text("光が線に来る所へ、指を置く", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
+  if (run) text(run.count + 1 + "曲目　Lv." + (1 + Math.round(P.hard * 7)), 16 + 52, 56, 12, "rgba(255,255,255,.65)", 600);
+  if (P.card && t < -0.3) {
+    const c = P.card, y = H * 0.3;
+    g.fillStyle = "rgba(5,4,13,.8)"; g.beginPath(); g.roundRect(W / 2 - 150, y - 90, 300, 210, 22); g.fill();
+    text(c.title.slice(0, 18), W / 2, y - 62, 15, "#ccd", 600);
+    text(rankOf(c.score) + "  " + c.score.toLocaleString(), W / 2, y - 20, 36, "#fff");
+    text(c.count + "曲の合計 " + c.total.toLocaleString(), W / 2, y + 26, 14, "#ffe08a", 600);
+    text("次の曲", W / 2, y + 62, 11, "rgba(255,255,255,.5)", 500);
+    text(c.next.slice(0, 18), W / 2, y + 90, 18, "#7df3ff");
+  }
+  else if (t < 0) text("光が線に来る所へ、指を置く", W / 2, ly + 34, 13, "rgba(255,255,255,.6)", 500);
 }
 
 // ---- 指とマウス ----
