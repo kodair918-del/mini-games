@@ -34,7 +34,10 @@ a{color:#9fe8ff}
 #find{display:flex;gap:8px}
 #q{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 14px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
 #find .pill{flex:none;padding:10px 16px}
-#holdsw{flex:none;margin-bottom:14px}
+#modes{display:flex;gap:8px;flex:none}
+#modes .pill{flex:1;opacity:.55}
+#modes .pill.on{opacity:1;background:linear-gradient(120deg,#7df2ff,#a78bfa);color:#14102a}
+#modenote{flex:none;margin:6px 0 14px;font-size:12px;opacity:.6;text-align:center}
 #list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #endless{width:100%;text-align:left;display:block;background:linear-gradient(120deg,rgba(125,243,255,.22),rgba(255,122,195,.26))}
 #endless .head{margin:0}
@@ -67,7 +70,8 @@ a{color:#9fe8ff}
     <p id="credit" hidden></p>
   </section>
   <p id="msg"></p>
-  <button id="holdsw" class="pill" type="button"></button>
+  <div id="modes"><button class="pill" type="button" data-mode="tap">タップ</button><button class="pill" type="button" data-mode="normal">普通</button><button class="pill" type="button" data-mode="smooth">滑らか</button></div>
+  <div id="modenote"></div>
   <button id="endless" class="card" style="--a:#ffe08a;--b:#ff5f9e"><div class="head"><div class="disc"></div><div><div class="name">∞ 無限モード</div><div class="sub" id="esub"></div></div></div></button>
   <section class="card">
     <form id="find" action="."><input id="q" type="search" enterkeyhint="search" placeholder="曲名（ローマ字か英語）" autocomplete="off"><button class="pill">探す</button></form>
@@ -174,9 +178,55 @@ function harder(out, big, level, beat, least) {
   });
 }
 
-// 長押しのオンオフ。覚えておく
-let holdOn = true;
-try { holdOn = localStorage.getItem("nazori/hold") !== "off"; } catch {}
+// 滑らか: 指を置いたまま列を滑る。8 拍ごとに「1 本で滑る → 片手で伸ばして反対の手 → 両手で滑る」と変わる
+function smooth(big, level, beat) {
+  const hard = level >= 0.5, step = hard ? Math.max(0.36, beat * 0.9) : Math.max(0.62, beat * 1.8), span = beat * 8;
+  const pts = [];
+  for (const n of big) if (!pts.length || n.t - pts[pts.length - 1].t >= step - 0.02) pts.push(n);
+  const out = [], tail = {};      // tail: 左手・右手それぞれの、直前の光
+  const near = x => Math.max(-1, Math.min(1, x));
+  const put = (hand, t, lane, slide = true, end = t, type = "tap") => {
+    const o = { t, end, lane, to: lane, type, flick: null, state: 0 }, prev = tail[hand];
+    if (slide && prev && t - prev.end < Math.max(1.2, step * 2.2) && Math.abs(lane - prev.to) <= 1) o.chain = prev;
+    out.push(o); tail[hand] = o; return o;
+  };
+  let part = -1, kind = 0, from = 0, count = 0, lane = 1, side = 0;
+  for (const n of pts) {
+    const now = Math.floor((n.t - pts[0].t) / span);
+    if (now !== part) {
+      part = now; from = count = 0; kind = [0, 1, 0, 2][part % 4];
+      if (!hard && kind === 2 && part % 8 !== 7) kind = 0;
+      if (kind === 1) {      // 伸ばす手は、左右を交互に
+        side = 1 - side; const hand = side ? "R" : "L", other = side ? "L" : "R";
+        const end = Math.min(pts[0].t + (part + 1) * span - step, pts[pts.length - 1].t);
+        if (end - n.t >= step * 2) { put(hand, n.t, side ? 3 : 0, false, end, "hold"); from = end; delete tail[other]; } else kind = 0;
+      }
+    }
+    count++;
+    if (kind === 0) {      // 旋律に沿って、隣の列へ滑る
+      lane = Math.max(0, Math.min(3, lane + near(n.lane - lane)));
+      put("main", n.t, lane);
+    } else if (kind === 1) {      // 反対の手: 滑らせて、3 つに 1 つは叩き直す
+      if (n.t > from + 0.01) continue;
+      const hand = side ? "L" : "R", base = side ? 0 : 2;
+      lane = base + (n.lane & 1);
+      put(hand, n.t, lane, count % 3 !== 0);
+    } else {      // 両手: 2 つずつ、開いたり閉じたり
+      if (count % 2 === 0 && step < 0.5) continue;
+      const k = Math.floor(count / 4) % 2, left = k, right = part % 8 < 4 ? 3 - k : 2 + k;
+      put("L", n.t, left); put("R", n.t, right).pair = out[out.length - 2];
+      lane = right;
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+// 遊ぶモード。覚えておく
+const MODES = { tap: "タップ", normal: "普通", smooth: "滑らか" };
+const MODE_NOTE = { tap: "伸ばしなし。叩くだけ", normal: "長押しあり", smooth: "指を置いたまま滑る" };
+let mode = "normal", holdOn = true;
+try { mode = localStorage.getItem("nazori/mode") || (localStorage.getItem("nazori/hold") === "off" ? "tap" : "normal"); } catch {}
+if (!MODES[mode]) mode = "normal";
+holdOn = mode === "normal";
 function lanes(list, level, beat) {
   const big = [], least = Math.max(0.55, 1.4 * beat);      // これより長く伸びる音だけを長押しにする
   for (const n of list) {
@@ -201,6 +251,7 @@ function lanes(list, level, beat) {
     if (a < 0 || a > 3) a = prev.lane - step;
     n.lane = a; n.turn = a > prev.lane ? -1 : a < prev.lane ? 1 : -prev.turn;
   });
+  if (mode === "smooth") return smooth(big, level, beat);
   const out = [];
   let holdEnd = -9, flickAt = -9;
   for (let i = 0; i < big.length; i++) {
@@ -494,7 +545,7 @@ function beat(k) {      // 内蔵の曲の、k 番目の 8 分音符の伴奏
 let state = "menu", P = null, mine = null, sparks = [], rings = [], glow = 0;
 const touches = new Map();
 const best = key => { try { return +(localStorage.getItem("nazori/" + key) || 0); } catch { return 0; } };
-const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard ? "h" : "e");
+const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard ? "h" : "e") + (mode === "normal" ? "" : "-" + mode);
 function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidden = s !== "result"; $("x").hidden = s !== "play"; }
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
@@ -842,9 +893,16 @@ more();
 $("find").onsubmit = e => { e.preventDefault(); $("q").blur(); search($("q").value.trim()); };
 $("again").onclick = () => P.endless ? endless() : start(P.song, P.hard);
 $("endless").onclick = endless;
-const holdLabel = () => { $("holdsw").textContent = "長押し：" + (holdOn ? "あり" : "なし"); };
-$("holdsw").onclick = () => { holdOn = !holdOn; try { localStorage.setItem("nazori/hold", holdOn ? "on" : "off"); } catch {} holdLabel(); };
-holdLabel();
+const showMode = () => {
+  for (const b of $("modes").children) b.classList.toggle("on", b.dataset.mode === mode);
+  $("modenote").textContent = MODE_NOTE[mode];
+};
+for (const b of $("modes").children) b.onclick = () => {
+  mode = b.dataset.mode; holdOn = mode === "normal";
+  try { localStorage.setItem("nazori/mode", mode); } catch {}
+  showMode(); menu();
+};
+showMode();
 $("back").onclick = quit;
 $("x").onclick = () => run && run.count ? stopRun() : quit();
 
@@ -941,7 +999,9 @@ function play(dt) {
       x += (ex - x) * q; y = ly;
     }
     if (n.chain && n.state === 0) {      // 前の長押しの終わりから、指を滑らせる道
-      const px = laneX(n.chain.to), py = Math.min(ly, Y(n.chain.end));
+      let px = laneX(n.chain.to), py = Y(n.chain.end);
+      if (py > ly && py > y) { const k = Math.min(1, (py - ly) / (py - y)); px += (x - px) * k; py += (y - py) * k; }
+      if (mode === "smooth" && n.chain.end <= t && n.t > t) { g.fillStyle = "#fff"; g.beginPath(); g.arc(px, Math.min(ly, py), 11, 0, 7); g.fill(); }      // 指を置く位置
       g.strokeStyle = colors.hold; g.globalAlpha = 0.35; g.lineWidth = lw * 0.4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
       g.globalAlpha = 0.9; g.lineWidth = 3; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
     }
