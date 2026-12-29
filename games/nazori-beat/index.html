@@ -144,13 +144,22 @@ function lanes(list, level) {
     if (n.big) big.push({ ...n, len: 0, ex: n.x });
     else if (big.length) { const h = big[big.length - 1]; h.len = n.t - h.t; h.ex = n.x; }
   }
+  // まず列を決める。音が上がれば右へ 1 列、下がれば左へ。端まで来たら折り返して、階段やジグザグにする
+  big.forEach((n, i) => {
+    const prev = big[i - 1], dt = prev ? n.t - prev.t : 9;
+    if (dt > 0.9) { n.lane = laneOf(n.x); n.turn = 1; return; }      // 間が空いたら、高さの所から始め直す
+    const dx = n.x - prev.x;
+    let step = Math.abs(dx) < 0.025 ? 0 : Math.sign(dx) * (Math.abs(dx) > 0.35 && dt >= 0.45 ? 2 : 1);
+    if (!step && dt < 0.2) step = prev.turn;      // 同じ高さの速い連打は、左右交互に
+    let a = prev.lane + step;
+    if (a < 0 || a > 3) a = prev.lane - step;
+    n.lane = a; n.turn = a > prev.lane ? -1 : a < prev.lane ? 1 : -prev.turn;
+  });
   const out = [];
   for (let i = 0; i < big.length; i++) {
-    const n = big[i], next = big[i + 1], prev = out[out.length - 1];
-    let a = laneOf(n.x);
-    // 速い所で同じ列が続くと叩けないので、隣へ散らす
-    if (prev && a === prev.to && n.t - prev.end < 0.28) a = a === 3 ? 2 : a === 0 ? 1 : a + (n.x >= big[i - 1].x ? 1 : -1);
+    const n = big[i], next = big[i + 1], a = n.lane;
     const o = { t: n.t, end: n.t, lane: a, to: a, type: "tap", flick: null, state: 0 };
+    let last = n;
     if (n.len >= 0.25) {
       // 長押しは長めに。重なる弱い音は省き、強い音の手前で切る
       const want = n.t + Math.max(0.9, n.len * 1.4);
@@ -158,12 +167,14 @@ function lanes(list, level) {
       while (big[k] && !big[k].accent && big[k].t < want + 0.15) k++;
       const stop = Math.min(want, big[k] ? big[k].t - 0.15 : want);
       if (stop - n.t >= 0.55) { o.type = "hold"; o.end = stop; i = k - 1; }
-    } else if (next && next.link && Math.abs(laneOf(next.x) - a) >= 1 && out.length % 3 === 0) {
-      // スライド: 触ってすぐ、隣の列のほうへ払う
-      o.type = "slide"; o.to = a + Math.sign(laneOf(next.x) - a); o.flick = o.to > a ? "right" : "left";
+    } else if (next && next.lane !== a && next.t - n.t >= 0.22 && next.t - n.t <= 0.7 && out.length % 4 === 1) {
+      // スライド: 次の光があるほうへ払う。流れの向きと同じになる
+      o.type = "slide"; o.to = a + Math.sign(next.lane - a); o.flick = o.to > a ? "right" : "left";
     }
-    // 強い音と、何個かに 1 個は、終わりに払う。次の音が上がるなら上、下がるなら下へ
-    if (!o.flick && (n.accent || out.length % 5 === 4)) o.flick = !big[i + 1] || big[i + 1].x >= n.x ? "up" : "down";
+    // 上下に払うのは、フレーズの終わりと強い音。速い連打の途中には入れない
+    const rest = (big[i + 1] ? big[i + 1].t : 1e9) - o.end;
+    if (!o.flick && (rest >= 0.45 || (last.accent && rest >= 0.24) || (out.length % 7 === 6 && rest >= 0.3)))
+      o.flick = i > 0 && n.x < big[i - 1].x - 0.12 && rest >= 0.45 ? "down" : "up";
     out.push(o);
   }
   return out;
@@ -229,12 +240,21 @@ async function analyse(buf, progress) {
     const part = loud.subarray(Math.floor(i * rate / HOP), Math.floor((i + 1) * rate / HOP));
     return part.length ? part.reduce((a, v) => a + v, 0) / part.length : 0;
   });
+  // テンポを推定して、拍の上の音に印を付ける (70〜180 BPM)
+  const fps = rate / HOP, mean = flux.reduce((a, v) => a + v, 0) / Math.max(1, count), on = Float32Array.from(flux, v => Math.max(0, v - mean));
+  const like = lag => { const l = Math.floor(lag), q = lag - l; let v = 0; for (let i = 0; i + l + 1 < count; i++) v += on[i] * (on[i + l] * (1 - q) + on[i + l + 1] * q); return v * Math.exp(-0.5 * (Math.log2(lag / (fps * 0.5)) / 0.7) ** 2); };
+  let beat = fps * 0.5, top2 = 0;
+  for (let lag = fps * 60 / 180; lag <= fps * 60 / 70; lag += 0.25) { const v = like(lag); if (v > top2) { top2 = v; beat = lag; } }
+  let phase = 0, best2 = 0;
+  for (let o = 0; o < beat; o++) { let v = 0; for (let x = o; x < count; x += beat) v += on[Math.floor(x)]; if (v > best2) { best2 = v; phase = o; } }
+  for (const p of peaks) { const q = (p.f - phase) / beat, near = k => Math.abs(q * k - Math.round(q * k)) / k * beat / fps < 0.06; p.grid = near(1) ? 4 : near(2) ? 2 : 1; }
   return { peaks, loud, energy, per: rate / HOP, end: buf.duration };
 }
 function fileChart(an, hard) {
   const gap = 0.44 - 0.3 * hard, speed = SPEED(hard), picked = [], chorus = findChorus(an);
   const near = t => { let l = 0, h = picked.length; while (l < h) { const m = (l + h) >> 1; if (picked[m].t < t) l = m + 1; else h = m; } return l; };
-  for (const p of [...an.peaks].sort((a, b) => b.power - a.power)) {      // 強い音から順に、近すぎない物を取る
+  const weight = p => p.power * (p.grid === 4 ? 1.7 : p.grid === 2 ? 1.3 : 1);      // 拍に乗る音ほど残す
+  for (const p of [...an.peaks].sort((a, b) => weight(b) - weight(a))) {      // 強い音から順に、近すぎない物を取る
     if (p.t <= 0.3 || p.t >= an.end - 0.2 || (p.weak && hard < 0.5)) continue;
     const i = near(p.t), least = inside(chorus, p.t) ? gap * 0.75 : gap;
     if ((!picked[i] || picked[i].t - p.t >= least) && (!picked[i - 1] || p.t - picked[i - 1].t >= least)) picked.splice(i, 0, p);
@@ -332,6 +352,7 @@ function parseMidi(data) {
   const sec = tick => { let t = tempos[0]; for (const q of tempos) { if (q.tick > tick) break; t = q; } return t.sec + (tick - t.tick) * t.us / div / 1e6; };
   notes.sort((a, c) => a.tick - c.tick);
   if (notes.length < 8) throw bad();
+  for (const n of notes) n.grid = n.tick % div === 0 ? 4 : n.tick % (div / 2) === 0 ? 2 : 1;
   const lead = sec(notes[0].tick) - 1;      // 初めの長い無音は詰める
   for (const n of notes) { n.t = sec(n.tick) - Math.max(0, lead); n.len = Math.max(0.05, sec(n.off) - sec(n.tick)); }
   return { notes, names };
@@ -348,7 +369,7 @@ function midiAnalysis({ notes, names }) {
     if (list[0].prog >= 32 && list[0].prog < 40) score *= 0.1;      // ベース
     if (score > top) { top = score; melody = list; }
   }
-  const peaks = [], add = (n, power) => peaks.push({ t: n.t, pitch: n.pitch, len: n.len, power });
+  const peaks = [], add = (n, power) => peaks.push({ t: n.t, pitch: n.pitch, len: n.len, grid: n.grid, power });
   for (const n of melody) add(n, 10 + n.vel + Math.min(1, n.len));
   const times = melody.map(n => n.t);
   let j = 0;
@@ -431,7 +452,7 @@ function start(song, hard, keep) {
   const c = song.an ? fileChart(song.an, hard) : chart(song, hard);
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
-  P.notes = lanes(c.notes, +hard); P.units = P.notes.reduce((a, n) => a + 1 + (n.type !== "tap" || n.flick ? 1 : 0), 0); P.points = 0;
+  P.notes = lanes(c.notes, +hard); P.units = P.notes.reduce((a, n) => a + 1 + (n.type !== "tap" || n.flick ? 1 : 0), 0); P.points = 0; P.flash = [0, 0, 0, 0];
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
   show("play");
@@ -503,13 +524,17 @@ function count(kind, t, lane) {
     kind === "GOOD" ? P.good++ : P.perfect++;
     P.points += kind === "GOOD" ? 0.6 : 1; P.combo++; P.max = Math.max(P.max, P.combo);
     const x = laneX(lane), y = lineY();
-    rings.push({ x, y, age: 0 }); glow = 1;
+    rings.push({ x, y, age: 0 }); glow = 1; P.flash[lane] = 1;
+    hiss(ac.currentTime, 0.035, 0.3, 4500); tone(ac.currentTime, 1600, 0.05, "triangle", 0.12);
     for (let i = 0; i < 10; i++) sparks.push({ x, y, vx: (Math.random() - 0.5) * 320, vy: -80 - Math.random() * 280, life: 0.5, c: i % 2 ? P.a : P.b });
   }
   P.msg = kind; P.msgAt = t;
   P.score = Math.round(1e6 * P.points / Math.max(1, P.units));
 }
-const end = (n, ok, t) => { n.state = 2; count(ok ? "PERFECT" : "MISS", t, n.to); };
+const end = (n, ok, t) => {
+  n.state = 2; count(ok ? "PERFECT" : "MISS", t, n.to);
+  if (ok && n.flick) tone(ac.currentTime, 700, 0.14, "sawtooth", 0.1, n.flick === "down" ? 300 : 2400);      // 払った音
+};
 function down(f) {      // 指が触れた
   const t = now(), l = f.x / (W / 4);
   let hit = null, far = Infinity;
@@ -791,6 +816,13 @@ function play(dt) {
     const x = Math.floor(f.x / lw) * lw, light = g.createLinearGradient(0, ly, 0, ly - H * 0.35);
     light.addColorStop(0, P.a); light.addColorStop(1, "transparent");
     g.globalAlpha = 0.22; g.fillStyle = light; g.fillRect(x, ly - H * 0.35, lw, H * 0.35); g.globalAlpha = 1;
+  }
+  for (let i = 0; i < 4; i++) {      // 叩いた列が光る
+    if (P.flash[i] <= 0) continue;
+    const light = g.createLinearGradient(0, ly, 0, ly - H * 0.55);
+    light.addColorStop(0, "#fff"); light.addColorStop(0.25, P.a); light.addColorStop(1, "transparent");
+    g.globalAlpha = P.flash[i] * 0.5; g.fillStyle = light; g.fillRect(i * lw, ly - H * 0.55, lw, H * 0.55); g.globalAlpha = 1;
+    P.flash[i] -= dt * 5;
   }
   g.globalCompositeOperation = "source-over";
   const bar = (x, y, color, w = lw - 12, h = 18) => {
