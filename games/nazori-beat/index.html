@@ -90,10 +90,10 @@ addEventListener("resize", fit); fit();
 // ---- 内蔵の曲。音はここで作り、光もメロディと同じ並びから作る ----
 // mel: 1 小節 8 個。数字は音の高さ (36 進)、. は休み、~ は前の音を伸ばす
 const SONGS = [
-  { name: "ほしのみち", bpm: 100, root: 57, roots: [0, -4, -7, -2], a: "#7df3ff", b: "#a98bff",
+  { name: "ほしのみち", sabi: [8, 14], bpm: 100, root: 57, roots: [0, -4, -7, -2], a: "#7df3ff", b: "#a98bff",
     mel: ["0.2.4.2.", "5.4.2.0.", "3.5.7.5.", "6~~~4...", "7.6.4.2.", "5.7.9.7.", "0~~~~~~~", "4.3.1...",
           "02.4.57.", "9.7.5.4.", "34567.5.", "6.4.1...", "7~~~~~4.", "5~~~~~2.", "3.4.5.6.", "7...0..."] },
-  { name: "打ち上げ", bpm: 132, root: 52, roots: [0, 5, 3, 4], a: "#ffc15e", b: "#ff5f9e",
+  { name: "打ち上げ", sabi: [8, 16], bpm: 132, root: 52, roots: [0, 5, 3, 4], a: "#ffc15e", b: "#ff5f9e",
     mel: ["0.0.4.4.", "5.5.4...", "3.3.2.2.", "12345...", "0~~~~~~~", "7~~~~~~~", "024.457.", "9.7.5.4.",
           "76543210", "0.2.4.7.", "9~~~~~5.", "6.6.7.8.", "01234567", "98765432", "4.7.4.7.", "0~~~~~~~",
           "7.9.a.9.", "7.5.4.2.", "0.4.7.b.", "7~~~~..."] },
@@ -128,7 +128,8 @@ function chart(song, hard) {
   notes.sort((a, b) => a.t - b.t);
   for (let i = 1; i < notes.length; i++) if (notes[i].t - notes[i - 1].t < step * 1.05) notes[i].link = true;
   for (let i = 1; i < notes.length; i++) { const a = notes[i - 1], most = SPEED(hard) * (notes[i].t - a.t); notes[i].x = a.x + Math.max(-most, Math.min(most, notes[i].x - a.x)); }
-  return { notes, tones, step, end: (song.mel.length * 8 + 12) * step };
+  const chorus = [song.sabi.map(bar => (bar * 8 + 8) * step)];
+  return { notes, tones, step, end: (song.mel.length * 8 + 12) * step, chorus };
 }
 
 // ---- 曲ファイルの解析。音が立ち上がる所を探し、低い音は左、高い音は右に置く ----
@@ -187,15 +188,19 @@ async function analyse(buf, progress) {
     for (let k = Math.max(0, f - 3); isPeak && k <= Math.min(count - 1, f + 3); k++) if (flux[k] > v) isPeak = false;
     if (isPeak) peaks.push({ f, t: (f * HOP + N / 2) / rate, power: v - mean, pitch: pitch[Math.min(count - 1, f + 3)], weak: v <= mean * 1.35 + 1 });
   }
-  return { peaks, loud, per: rate / HOP, end: buf.duration };
+  const energy = [...Array(Math.ceil(buf.duration))].map((_, i) => {
+    const part = loud.subarray(Math.floor(i * rate / HOP), Math.floor((i + 1) * rate / HOP));
+    return part.length ? part.reduce((a, v) => a + v, 0) / part.length : 0;
+  });
+  return { peaks, loud, energy, per: rate / HOP, end: buf.duration };
 }
 function fileChart(an, hard) {
-  const gap = hard ? 0.095 : 0.44, speed = SPEED(hard), picked = [];
+  const gap = hard ? 0.095 : 0.44, speed = SPEED(hard), picked = [], chorus = findChorus(an);
   const near = t => { let l = 0, h = picked.length; while (l < h) { const m = (l + h) >> 1; if (picked[m].t < t) l = m + 1; else h = m; } return l; };
   for (const p of [...an.peaks].sort((a, b) => b.power - a.power)) {      // 強い音から順に、近すぎない物を取る
     if (p.t <= 0.3 || p.t >= an.end - 0.2 || (p.weak && !hard)) continue;
-    const i = near(p.t);
-    if ((!picked[i] || picked[i].t - p.t >= gap) && (!picked[i - 1] || p.t - picked[i - 1].t >= gap)) picked.splice(i, 0, p);
+    const i = near(p.t), least = inside(chorus, p.t) ? gap * 0.75 : gap;
+    if ((!picked[i] || picked[i].t - p.t >= least) && (!picked[i - 1] || p.t - picked[i - 1].t >= least)) picked.splice(i, 0, p);
   }
   // 左右の位置: 前後 3 秒の中での高低を主に、曲全体での高低を少し。上がれば右、下がれば左へ
   const order = picked.map(p => p.pitch).sort((a, b) => a - b);
@@ -206,7 +211,8 @@ function fileChart(an, hard) {
     while (last < picked.length && picked[last].t <= p.t + 3) last++;
     let lo = Infinity, hi = -Infinity;
     for (let i = first; i < last; i++) { lo = Math.min(lo, picked[i].pitch); hi = Math.max(hi, picked[i].pitch); }
-    return 0.1 + 0.8 * (0.65 * (hi > lo ? (p.pitch - lo) / (hi - lo) : 0.5) + 0.35 * rank(p.pitch));
+    const wide = inside(chorus, p.t) ? 1.25 : 0.9;
+    return 0.5 + wide * (-0.4 + 0.8 * (0.65 * (hi > lo ? (p.pitch - lo) / (hi - lo) : 0.5) + 0.35 * rank(p.pitch)));
   });
   const strong = picked.map(p => p.power).sort((a, b) => a - b)[Math.floor(picked.length * 0.82)];
   const notes = [];
@@ -231,8 +237,28 @@ function fileChart(an, hard) {
       notes.push({ t, x, big: false });
     }
   });
-  return { notes, tones: [], step: 0, end: an.end + 1.2 };
+  return { notes, tones: [], step: 0, end: an.end + 1.2, chorus };
 }
+
+// ---- サビ。音の大きさ、多さ、高さがそろって上がる所を探す ----
+function findChorus(an) {
+  const n = Math.ceil(an.end), bins = [...Array(n)].map(() => ({ count: 0, pitch: 0 }));
+  for (const p of an.peaks) { const b = bins[Math.min(n - 1, Math.floor(p.t))]; if (b) { b.count++; b.pitch += p.pitch; } }
+  const z = list => { const m = list.reduce((a, v) => a + v, 0) / list.length, d = Math.sqrt(list.reduce((a, v) => a + (v - m) ** 2, 0) / list.length) || 1; return list.map(v => (v - m) / d); };
+  const all = bins.reduce((a, b) => a + b.pitch, 0) / Math.max(1, an.peaks.length);
+  const loud = z(an.energy.slice(0, n)), many = z(bins.map(b => b.count)), high = z(bins.map(b => b.count ? b.pitch / b.count : all));
+  const raw = loud.map((v, i) => v + 0.6 * many[i] + 0.4 * high[i]);
+  const smooth = raw.map((_, i) => { const part = raw.slice(Math.max(0, i - 3), i + 5); return part.reduce((a, v) => a + v, 0) / part.length; });
+  const sorted = [...smooth].sort((a, b) => a - b), line = Math.max(0.25, sorted[Math.floor(n * 0.68)]);
+  const parts = [];
+  smooth.forEach((v, i) => {
+    if (v < line || i < 10) return;
+    const last = parts[parts.length - 1];
+    if (last && i - last[1] <= 5) last[1] = i + 1; else parts.push([i, i + 1]);
+  });
+  return parts.filter(q => q[1] - q[0] >= 10);
+}
+const inside = (parts, t) => parts.some(q => t >= q[0] && t < q[1]);
 
 // ---- MIDI。いつ、どの高さの音を鳴らすかが書いてあるので、解析せずにそのまま光にできる ----
 function parseMidi(data) {
@@ -294,7 +320,9 @@ function midiAnalysis({ notes, names }) {
     if (!(j < times.length && times[j] <= n.t + 1.5)) add({ ...n, pitch: n.ch === 9 ? (n.pitch < 40 ? 40 : 80) : n.pitch, len: 0.1 }, n.vel);
   }
   peaks.sort((a, c) => a.t - c.t);
-  return { peaks, end: notes.reduce((a, n) => Math.max(a, n.t + Math.min(n.len, 4)), 0) + 0.5 };
+  const end = notes.reduce((a, n) => Math.max(a, n.t + Math.min(n.len, 4)), 0) + 0.5, energy = Array(Math.ceil(end)).fill(0);
+  for (const n of notes) energy[Math.floor(n.t)] += n.vel;
+  return { peaks, energy, end };
 }
 // MIDI の 1 音を鳴らす
 function play1(n, t) {
@@ -564,6 +592,14 @@ function play(dt) {
   if (P.still > 1) text("音が止まりました。画面をタップ", W / 2, H * 0.5, 16, "#fff", 700);
   const ly = lineY(), t = now(), ahead = 1.5, N = P.c.notes, Y = n => ly - (n.t - t) / ahead * ly;
   g.globalCompositeOperation = "lighter";
+  const sabi = inside(P.c.chorus, t);
+  if (sabi && !P.sabi) P.sabiAt = t;
+  P.sabi = sabi;
+  if (sabi) {      // サビ: 下から光が上がって脈打つ
+    const beat = 0.5 + 0.5 * Math.cos(t * Math.PI * 4);
+    g.globalAlpha = 0.2 + 0.08 * beat; orb(0, H, H * 0.7, P.b); orb(W, H, H * 0.7, P.a);
+    if (t - P.sabiAt < 1.6) { g.globalAlpha = Math.min(1, (1.6 - (t - P.sabiAt)) * 2); text("サビ", W / 2, H * 0.2, 44, "#ffe08a"); }
+  }
   g.globalAlpha = 0.08 + 0.18 * glow; orb(W / 2, ly, W * 0.8, P.b);
   if (P.combo > 1) { g.globalAlpha = 0.13 + 0.1 * glow; text(P.combo, W / 2, H * 0.36, Math.min(150, W * 0.36), "#fff"); }
   // 判定の線
@@ -602,6 +638,7 @@ function play(dt) {
   g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
   // 進み具合と点
   g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(0, 0, W, 3);
+  g.fillStyle = "rgba(255,224,138,.6)"; for (const q of P.c.chorus) g.fillRect(W * q[0] / P.c.end, 0, W * (q[1] - q[0]) / P.c.end, 6);
   g.fillStyle = line; g.fillRect(0, 0, W * Math.min(1, Math.max(0, t / P.c.end)), 3);
   g.font = font(22, 700); g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(String(P.score).padStart(7, "0"), 16, 32);
   if (t - P.msgAt < 0.4) { g.globalAlpha = 1 - Math.max(0, t - P.msgAt) / 0.4; text(P.msg, W / 2, ly - 70 - (t - P.msgAt) * 40, 20, P.msg === "MISS" ? "#ff6b8b" : P.msg === "GOOD" ? "#cfd6ff" : "#fff"); g.globalAlpha = 1; }
