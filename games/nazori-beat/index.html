@@ -715,25 +715,31 @@ function play(dt) {
     g.globalAlpha = 0.45; orb(p.x, ly, h * 1.5, P.a); g.globalAlpha = 1;
     g.fillStyle = "#fff"; g.beginPath(); g.roundRect(p.x - h, ly - 4, h * 2, 8, 4); g.fill();
   }
-  // 帯 (つながった光)
-  g.lineCap = "round";
+  // 横長のバーと、つながる帯
+  const wide = Math.max(62, Math.min(110, W * 0.2));
   for (let i = 1; i < N.length; i++) {
     const a = N[i - 1], b = N[i];
     if ((b.big && !b.link) || b.t - t > ahead || a.t - t < -0.12) continue;
-    for (const [w, o, c] of [[26, 0.12, P.a], [12, 0.28, P.a], [2, 0.8, "#fff"]]) { g.strokeStyle = c; g.globalAlpha = o; g.lineWidth = w; g.beginPath(); g.moveTo(a.x * W, Y(a)); g.lineTo(b.x * W, Y(b)); g.stroke(); }
+    const ax = a.x * W, ay = Y(a), bx = b.x * W, by = Y(b), k = wide * 0.34;
+    g.globalAlpha = 0.3; g.fillStyle = P.a; g.beginPath(); g.moveTo(ax - k, ay); g.lineTo(ax + k, ay); g.lineTo(bx + k, by); g.lineTo(bx - k, by); g.fill();
+    g.globalAlpha = 0.75; g.strokeStyle = P.a; g.lineWidth = 2; g.beginPath(); g.moveTo(ax - k, ay); g.lineTo(bx - k, by); g.moveTo(ax + k, ay); g.lineTo(bx + k, by); g.stroke();
   }
-  g.globalAlpha = 1;
-  // 光
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  const bar = (x, y, w, h, color) => {
+    g.fillStyle = color; g.globalAlpha = 0.28; g.beginPath(); g.roundRect(x - w / 2 - 5, y - h / 2 - 5, w + 10, h + 10, h); g.fill();
+    g.globalAlpha = 1; g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, h / 2); g.fill();
+    g.fillStyle = "#fff"; g.beginPath(); g.roundRect(x - w / 2 + 7, y - 2, w - 14, 4, 2); g.fill();
+  };
   for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {
     const n = N[i];
     if (n.done) continue;
-    const x = n.x * W, y = Y(n);
-    if (!n.big) { g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); continue; }
-    const k = n.accent ? 1.35 : n.link ? 0.75 : 1;      // 強い音は大きく、フレーズの中の音は小さく
-    g.globalAlpha = 0.7; orb(x, y, 34 * k, n.accent ? P.b : P.a); g.globalAlpha = 1;
-    g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 15 * k, 0, 7); g.stroke();
-    g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y, 7 * k, 0, 7); g.fill();
+    if (!n.big) {      // 帯の終わりだけ印を置く。途中は帯のまま
+      if (!N[i + 1] || N[i + 1].big) bar(n.x * W, Y(n), wide * 0.68, 10, P.a);
+      continue;
+    }
+    bar(n.x * W, Y(n), wide, 18, n.accent ? "#ffc933" : P.a);
   }
+  g.globalCompositeOperation = "lighter";
   rings = rings.filter(r => (r.age += dt) < 0.4);
   for (const r of rings) { g.globalAlpha = 1 - r.age / 0.4; g.strokeStyle = P.a; g.lineWidth = 3; g.beginPath(); g.ellipse(r.x, r.y, 18 + r.age * 190, 10 + r.age * 90, 0, 0, 7); g.stroke(); }
   sparks = sparks.filter(s => (s.life -= dt) > 0);
