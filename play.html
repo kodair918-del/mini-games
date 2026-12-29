@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<style>html,body,.player iframe{overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}</style>
 <div class="player">
   <iframe id="frame" allow="fullscreen; gamepad; autoplay"></iframe>
 </div>
@@ -22,7 +23,11 @@ else {
 }
 // 上のバーは無い。一覧へ戻るには、画面の右上を 5 秒長押しする。
 // ゲームのボタンが右上にあっても押せるように、上に何も重ねず、中の指の動きを見るだけにする
+// iPhone は 2 本指でページそのものを拡大しようとする。ゲームの中の拡大・縮小に使えるように止める
+const hold = e => e.preventDefault();
+document.addEventListener("gesturestart", hold, { passive: false });
 function watch(win) {
+  win.document.addEventListener("gesturestart", hold, { passive: false });
   let timer, id, x, y;
   const stop = e => { if (!e || e.pointerId === id) clearTimeout(timer); };
   win.addEventListener("pointerdown", e => {
