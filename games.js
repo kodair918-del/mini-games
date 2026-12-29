@@ -3,9 +3,9 @@ const GAMES = [
  {
   "slug": "nazori-beat",
   "title": "なぞりビート",
-  "desc": "落ちてくる光を指でなぞって受けるリズムゲーム",
+  "desc": "4 列のリズムゲーム。タップ・長押し・スライド",
   "type": "html",
-  "controls": "スマホは指でドラッグ、PC はマウスでドラッグ",
+  "controls": "スマホは指、PC はマウス",
   "added": "2026-12-29",
   "thumb": "games/nazori-beat/thumb.png",
   "ready": true
