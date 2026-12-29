@@ -3,12 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ミニゲーム置き場</title>
+<title>遊戯室</title>
 <link rel="stylesheet" href="style.css">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="遊戯室">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });</script>
 </head>
 <body>
 <header>
-  <h1>遊技室</h1>
+  <h1>遊戯室</h1>
   <nav id="filter"><button data-f="" class="on">すべて</button><button data-f="godot">Godot</button><button data-f="html">HTML</button></nav>
 </header>
 <main><div class="grid" id="grid"></div></main>
@@ -30,6 +39,11 @@ function render(f) {
 }
 $("filter").onclick = e => { if (e.target.dataset.f === undefined) return; for (const b of $("filter").children) b.classList.toggle("on", b === e.target); render(e.target.dataset.f); };
 render("");
+// ホーム画面から開きっぱなしでも、戻ってきた時に更新があれば読み直す
+const latest = () => Promise.all(["./", "games.js"].map(u => fetch(u, { cache: "no-cache" }).then(r => r.ok ? r.text() : Promise.reject()))).then(t => t.join(""));
+let shown = "";
+latest().then(v => shown = v).catch(() => {});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && shown) latest().then(v => { if (v !== shown) location.reload(); }).catch(() => {}); });
 </script>
 </body>
 </html>

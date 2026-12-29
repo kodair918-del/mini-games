@@ -1,4 +1,4 @@
-"""ゲーム置き場の組み立て。
+"""遊戯室の組み立て。
 
   python build.py add <slug> --title T --desc D --godot 作品フォルダー [--thumb 画像] [--controls 操作]
   python build.py add <slug> --title T --desc D --html ファイルかフォルダー [--thumb 画像]
