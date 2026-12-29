@@ -34,6 +34,7 @@ a{color:#9fe8ff}
 #find{display:flex;gap:8px}
 #q{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:10px 14px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
 #find .pill{flex:none;padding:10px 16px}
+#holdsw{flex:none;margin-bottom:14px}
 #list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #endless{width:100%;text-align:left;display:block;background:linear-gradient(120deg,rgba(125,243,255,.22),rgba(255,122,195,.26))}
 #endless .head{margin:0}
@@ -66,6 +67,7 @@ a{color:#9fe8ff}
     <p id="credit" hidden></p>
   </section>
   <p id="msg"></p>
+  <button id="holdsw" class="pill" type="button"></button>
   <button id="endless" class="card" style="--a:#ffe08a;--b:#ff5f9e"><div class="head"><div class="disc"></div><div><div class="name">∞ 無限モード</div><div class="sub" id="esub"></div></div></div></button>
   <section class="card">
     <form id="find" action="."><input id="q" type="search" enterkeyhint="search" placeholder="曲名（ローマ字か英語）" autocomplete="off"><button class="pill">探す</button></form>
@@ -138,6 +140,9 @@ function chart(song, hard) {
 
 // ---- 4 列の譜面。上で作った並び (高さは x、伸ばす音は帯の点) を、タップ・長押し・隣へのスライドにする ----
 const laneOf = x => Math.min(3, Math.max(0, Math.floor((x - 0.08) / 0.84 * 4)));
+// 長押しのオンオフ。覚えておく
+let holdOn = true;
+try { holdOn = localStorage.getItem("nazori/hold") !== "off"; } catch {}
 function lanes(list, level, beat) {
   const big = [], least = Math.max(0.55, 1.4 * beat);      // これより長く伸びる音だけを長押しにする
   for (const n of list) {
@@ -162,7 +167,7 @@ function lanes(list, level, beat) {
     const o = { t: n.t, end: n.t, lane: a, to: a, type: "tap", flick: null, state: 0 };
     let last = n;
     const stop = Math.min(n.t + (n.sus || 0), next ? next.t - 0.07 : 1e9);      // 長さは曲の音のまま。次の光の手前で切る
-    if (n.sus >= least && stop - n.t >= least * 0.75 && n.t - holdEnd >= 0.3) {      // 伸びている音だけ
+    if (holdOn && n.sus >= least && stop - n.t >= least * 0.75 && n.t - holdEnd >= 0.3) {      // 伸びている音だけ
       o.type = "hold"; o.end = stop;
     } else if (next && next.lane !== a && next.t - n.t >= 0.22 && next.t - n.t <= 0.7 && out.length % 4 === 1 && n.t - flickAt >= 1.2) {
       // スライド: 次の光があるほうへ払う。流れの向きと同じになる
@@ -795,6 +800,9 @@ more();
 $("find").onsubmit = e => { e.preventDefault(); $("q").blur(); search($("q").value.trim()); };
 $("again").onclick = () => P.endless ? endless() : start(P.song, P.hard);
 $("endless").onclick = endless;
+const holdLabel = () => { $("holdsw").textContent = "長押し：" + (holdOn ? "あり" : "なし"); };
+$("holdsw").onclick = () => { holdOn = !holdOn; try { localStorage.setItem("nazori/hold", holdOn ? "on" : "off"); } catch {} holdLabel(); };
+holdLabel();
 $("back").onclick = quit;
 $("x").onclick = () => run && run.count ? stopRun() : quit();
 
