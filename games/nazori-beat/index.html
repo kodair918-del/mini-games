@@ -37,6 +37,7 @@ a{color:#9fe8ff}
 #modes{display:flex;gap:6px;flex:none}
 #modes .pill{flex:1;padding-left:0;padding-right:0;opacity:.55}
 #modes .pill.on{opacity:1;background:linear-gradient(120deg,#7df2ff,#a78bfa);color:#14102a}
+.pill.oni{color:#ff6b8b;border-color:rgba(255,107,139,.5)}
 #modenote{flex:none;margin:6px 0 14px;font-size:12px;opacity:.6;text-align:center}
 #list{max-height:46vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #endless{width:100%;text-align:left;display:block;background:linear-gradient(120deg,rgba(125,243,255,.22),rgba(255,122,195,.26))}
@@ -547,7 +548,7 @@ function beat(k) {      // 内蔵の曲の、k 番目の 8 分音符の伴奏
 let state = "menu", P = null, mine = null, sparks = [], rings = [], glow = 0;
 const touches = new Map();
 const best = key => { try { return +(localStorage.getItem("nazori/" + key) || 0); } catch { return 0; } };
-const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard ? "h" : "e") + (mode === "normal" ? "" : "-" + mode);
+const keyOf = (song, hard) => (song.key ?? SONGS.indexOf(song)) + (hard > 1 ? "o" : hard ? "h" : "e") + (mode === "normal" ? "" : "-" + mode);
 function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidden = s !== "result"; $("x").hidden = s !== "play"; }
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
@@ -731,16 +732,40 @@ function markLinkable(notes) {
     n.linkable = n.type === "tap" && !n.pair && n.lane !== prev.to && n.t - prev.end > 0.05 && n.t - prev.end <= LINK_WAIT;
   }
 }
+// 鬼: 難の 2 倍。間に 1 つ足し、足す隙間がない所は同時押しにする
+function oni(notes, beat) {
+  const want = notes.length, extra = [];      // 足す数
+  const note = (t, lane) => ({ t, end: t, lane, to: lane, type: "tap", flick: null, state: 0 });
+  const least = mode === "bounce" ? 0.09 : mode === "smooth" ? 0.2 : 0.24;      // この間隔より狭い所には、間に足さない
+  const gaps = notes.map((n, i) => [i, i ? n.t - notes[i - 1].end : 0]).filter(g => g[1] >= least).sort((a, b) => b[1] - a[1]);
+  for (const [i, dt] of gaps) {
+    if (extra.length >= want) break;
+    const n = notes[i], prev = notes[i - 1], t = prev.end + dt / 2;
+    const m = note(t, Math.round((prev.to + n.lane) / 2));
+    if (n.chain === prev) { m.chain = prev; n.chain = m; }      // 滑らかの道は、途中に点が増える
+    extra.push(m);
+  }
+  const used = new Set();
+  const pair = n => {
+    if (extra.length >= want || used.has(n) || mode === "bounce") return;
+    const lane = n.lane < 2 ? n.lane + 2 : n.lane - 2;
+    if (n.pair || notes.some(q => q !== n && (q.pair === n || (q.lane === lane && q.t <= n.t + 0.1 && q.end >= n.t - 0.1)))) return;
+    const m = note(n.t, lane); m.pair = n; used.add(n); extra.push(m);
+  };
+  for (const step of [2, 1]) for (let i = 0; i < notes.length; i += step) pair(notes[i]);      // まず 1 つおき、足りなければ全部
+  return [...notes, ...extra].sort((a, b) => a.t - b.t);
+}
 function start(song, hard, keep) {
   audio(!keep);
   if (bus) bus.disconnect();
   bus = ac.createGain(); bus.connect(out);
-  const c = song.an ? fileChart(song.an, hard) : chart(song, hard);
+  const base = Math.min(1, +hard);      // 鬼 (2) の元になる譜面は難
+  const c = song.an ? fileChart(song.an, base) : chart(song, base);
   P = { still: 0, clock: 0, mi: 0, song, hard, c, t0: ac.currentTime + (song.an ? 2 : 0.4), beat: 0, tone: 0, next: 0, score: 0, combo: 0, max: 0, perfect: 0, good: 0, miss: 0, msg: "", msgAt: -9,
         key: keyOf(song, hard), a: song.a || "#7df3ff", b: song.b || "#ff7ac3" };
   const mid = (c.beats?.length || 0) >> 1;
   const beat = c.beats?.[mid + 1] - c.beats?.[mid] || 0.45;
-  P.notes = mode === "bounce" ? [] : lanes(c.notes, +hard, beat); P.slide = mode === "smooth"; P.fast = fastGap(beat); if (mode === "bounce") { P.bounce = true; P.notes = bounceNotes(c, +hard, beat); P.course = buildCourse(P.notes); } else if (!P.slide) markLinkable(P.notes); P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length + P.notes.filter(n => n.linkable).length; P.flash = [0, 0, 0, 0];      // flicks は EXCELLENT を取れる数
+  P.notes = mode === "bounce" ? [] : lanes(c.notes, base, beat); P.slide = mode === "smooth"; P.fast = fastGap(beat); if (mode === "bounce") { P.bounce = true; P.notes = bounceNotes(c, base, beat); if (hard > 1) P.notes = oni(P.notes, beat); P.course = buildCourse(P.notes); } else { if (hard > 1) P.notes = oni(P.notes, beat); if (!P.slide) markLinkable(P.notes); } P.units = P.notes.reduce((a, n) => a + 1 + (n.type === "hold" ? 1 : 0), 0); P.points = 0; P.ex = 0; P.flicks = P.notes.filter(n => n.flick).length + P.notes.filter(n => n.linkable).length; P.flash = [0, 0, 0, 0];      // flicks は EXCELLENT を取れる数
   if (song.buffer) { const s = ac.createBufferSource(); s.buffer = song.buffer; s.connect(bus); s.start(P.t0); }
   touches.clear(); sparks = []; rings = [];
   show("play");
@@ -943,7 +968,7 @@ function update() {
 function finish() {
   const s = P.score, record = s > best(P.key);
   if (record) try { localStorage.setItem("nazori/" + P.key, s); } catch {}
-  $("rname").textContent = P.song.name + "　" + (P.hard ? "むずかしい" : "やさしい");
+  $("rname").textContent = P.song.name + "　" + (P.hard > 1 ? "鬼" : P.hard ? "難" : "簡");
   $("rank").textContent = rankOf(s);
   $("score").textContent = s.toLocaleString();
   $("record").textContent = record ? "NEW RECORD" : "BEST " + best(P.key).toLocaleString();
@@ -955,12 +980,12 @@ function finish() {
 // ---- 画面 ----
 function pills(box, song) {
   box.textContent = "";
-  for (const hard of [false, true]) {
+  for (const hard of [0, 1, 2]) {
     const e = document.createElement("button");
-    e.className = "pill" + (hard ? "" : " main");
+    e.className = "pill" + (hard ? "" : " main") + (hard === 2 ? " oni" : "");
     const s = document.createElement("small");
     s.textContent = "BEST " + best(keyOf(song, hard)).toLocaleString();
-    e.append(hard ? "むずかしい" : "やさしい", s);
+    e.append(["簡", "難", "鬼"][hard], s);
     e.onclick = () => start(song, hard);
     box.append(e);
   }
