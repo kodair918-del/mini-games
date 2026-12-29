@@ -173,7 +173,7 @@ function harder(out, big, level, beat, least) {
   return [...out, ...extra].sort((a, b) => a.t - b.t).filter(n => {
     if (n.pair) return true;
     const dt = n.t - kept, next = dt < 0.3 ? count + 1 : 1;
-    if (next > 4) return false;
+    if (next > 8) return false;
     count = next; kept = n.t; return true;
   });
 }
@@ -239,7 +239,7 @@ function lanes(list, level, beat) {
   let count = 0, kept = -9;
   for (let i = 0; i < big.length; i++) {
     const dt = big[i].t - kept, next = dt < 0.3 ? count + 1 : 1;
-    if (dt < 0.18 || next > 4) { big.splice(i--, 1); continue; }
+    if (dt < 0.18 || next > 8) { big.splice(i--, 1); continue; }
     count = next; kept = big[i].t;
   }
   // まず列を決める。音が上がれば右へ 1 列、下がれば左へ。端まで来たら折り返して、階段やジグザグにする
@@ -552,13 +552,17 @@ function show(s) { state = s; $("menu").hidden = s !== "menu"; $("result").hidde
 
 // song は内蔵の曲か、選んだファイル {name, key, buffer, an}
 // keep: 音の仕組みを作り直さない (無限モードで次の曲へ行く時。触っていないと iPhone は新しい音を出せない)
-// タップ・普通モードのつながり: 近い音を 4 つまで線で結ぶ。滑らせれば PERFECT、1 つずつ叩けば EXCELLENT
+// タップ・普通モードのつながり: 滑らせれば PERFECT、1 つずつ叩けば EXCELLENT。
+// 普通の間隔の音はつながない。少し速い所は 3 つまで、連打は 8 つまで
 function link(notes, beat) {
-  let size = 1;
+  const fast = Math.max(0.22, beat * 0.55), quick = Math.max(0.3, beat * 0.8);
+  let size = 1, most = 8;
   for (let i = 1; i < notes.length; i++) {
     const n = notes[i], prev = notes[i - 1], dt = n.t - prev.end;
-    if (!n.chain && size < 4 && prev.type === "tap" && n.type === "tap" && !n.pair && !prev.pair && notes[i + 1]?.pair !== n && dt > 0.05 && dt <= Math.max(0.3, beat * 1.05) && Math.abs(n.lane - prev.lane) <= 1) n.chain = prev;
-    size = n.chain === prev ? size + 1 : 1;
+    const fits = !n.chain && prev.type === "tap" && n.type === "tap" && !n.pair && !prev.pair && notes[i + 1]?.pair !== n && dt > 0.05 && dt <= quick && Math.abs(n.lane - prev.lane) <= 1;
+    const limit = Math.min(size > 1 ? most : 8, dt <= fast ? 8 : 3);
+    if (fits && size < limit) { n.chain = prev; size++; most = limit; }
+    else { size = 1; most = 8; }
   }
 }
 function start(song, hard, keep) {
