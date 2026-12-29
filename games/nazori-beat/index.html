@@ -176,6 +176,7 @@ function lanes(list, level, beat) {
     if (o.type === "hold") holdEnd = o.end;
     out.push(o);
   }
+  for (let i = 1; i < out.length; i++) if (out[i - 1].type === "hold" && out[i].t - out[i - 1].end < 0.4) out[i].chain = out[i - 1];
   return out;
 }
 
@@ -560,6 +561,19 @@ function down(f) {      // 指が触れた
   if (!tail(hit)) { hit.state = 2; return; }
   hit.state = 1; f.note = hit; f.ref = f.y; f.refx = f.x;
 }
+// つながりの光: その時に指がその列にあれば取れる
+function carry(t) {
+  for (let i = P.next; i < P.notes.length && P.notes[i].t - t <= 0.02; i++) {
+    const n = P.notes[i];
+    if (n.state || !n.chain || t > n.t + GOOD) continue;
+    const f = [...touches.values()].find(v => { const l = v.x / (W / 4); return l > n.lane - 0.18 && l < n.lane + 1.18 && (!v.note || v.note.state === 2 || v.note === n.chain && t >= n.chain.end - 0.1); });
+    if (!f) continue;
+    if (f.note === n.chain && n.chain.state === 1) { release(n.chain, true, t); n.chain.state = 2; }
+    count("PERFECT", t, n.lane);
+    if (!tail(n)) { n.state = 2; continue; }
+    n.state = 1; f.note = n; f.ref = f.y; f.refx = f.x;
+  }
+}
 function move(f) {
   const n = f.note;
   if (!n || n.state !== 1 || !n.flick) return;
@@ -607,6 +621,7 @@ function update() {
       if (t > n.end + 0.28) n.state = 2;
     } else if (t > n.t + 0.35) n.state = 2;      // 払わなかった。そのまま消える
   }
+  carry(t);
   while (P.next < N.length && N[P.next].state === 2) P.next++;
   if (t > P.c.end && !P.over) run ? advance() : finish();
 }
@@ -863,12 +878,17 @@ function play(dt) {
   for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {
     const n = N[i];
     if (n.state === 2) continue;
-    const color = colors[n.type];
+    const color = n.chain && n.type === "tap" ? colors.hold : colors[n.type];      // つながりは長押しと同じ緑
     let x = laneX(n.lane), y = Y(n.t);
     const ex = laneX(n.to), ey = Y(n.end);
     if (n.state === 1) {      // 押している間は、頭が線に残る
       const q = n.end > n.t ? Math.min(1, Math.max(0, (t - n.t) / (n.end - n.t))) : 0;
       x += (ex - x) * q; y = ly;
+    }
+    if (n.chain && n.state === 0) {      // 前の長押しの終わりから、指を滑らせる道
+      const px = laneX(n.chain.to), py = Math.min(ly, Y(n.chain.end));
+      g.strokeStyle = colors.hold; g.globalAlpha = 0.35; g.lineWidth = lw * 0.4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
+      g.globalAlpha = 0.9; g.lineWidth = 3; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
     }
     if (n.end > n.t) {
       const k = lw * 0.3;
