@@ -133,7 +133,7 @@ function chart(song, hard) {
   for (let i = 1; i < notes.length; i++) if (notes[i].t - notes[i - 1].t < step * 1.05) notes[i].link = true;
   for (let i = 1; i < notes.length; i++) { const a = notes[i - 1], most = SPEED(hard) * (notes[i].t - a.t); notes[i].x = a.x + Math.max(-most, Math.min(most, notes[i].x - a.x)); }
   const chorus = [song.sabi.map(bar => (bar * 8 + 8) * step)];
-  return { notes, tones, step, end: (song.mel.length * 8 + 12) * step, chorus };
+  return { notes, tones, step, end: (song.mel.length * 8 + 12) * step, chorus, beats: Array.from({ length: song.mel.length * 4 + 6 }, (_, k) => k * 2 * step) };
 }
 
 // ---- 4 列の譜面。上で作った並び (高さは x、伸ばす音は帯の点) を、タップ・長押し・隣へのスライドにする ----
@@ -156,25 +156,28 @@ function lanes(list, level) {
     n.lane = a; n.turn = a > prev.lane ? -1 : a < prev.lane ? 1 : -prev.turn;
   });
   const out = [];
+  let holdEnd = -9, flickAt = -9;
   for (let i = 0; i < big.length; i++) {
     const n = big[i], next = big[i + 1], a = n.lane;
     const o = { t: n.t, end: n.t, lane: a, to: a, type: "tap", flick: null, state: 0 };
     let last = n;
-    if (n.len >= 0.25) {
+    if (n.len >= 0.25 && n.t - holdEnd >= 1.4) {      // 長押しの直後には、次の長押しを置かない
       // 長押しは長めに。重なる弱い音は省き、強い音の手前で切る
       const want = n.t + Math.max(0.9, n.len * 1.4);
       let k = i + 1;
       while (big[k] && !big[k].accent && big[k].t < want + 0.15) k++;
       const stop = Math.min(want, big[k] ? big[k].t - 0.15 : want);
       if (stop - n.t >= 0.55) { o.type = "hold"; o.end = stop; i = k - 1; }
-    } else if (next && next.lane !== a && next.t - n.t >= 0.22 && next.t - n.t <= 0.7 && out.length % 4 === 1) {
+    } else if (next && next.lane !== a && next.t - n.t >= 0.22 && next.t - n.t <= 0.7 && out.length % 4 === 1 && n.t - flickAt >= 1.2) {
       // スライド: 次の光があるほうへ払う。流れの向きと同じになる
       o.type = "slide"; o.to = a + Math.sign(next.lane - a); o.flick = o.to > a ? "right" : "left";
     }
     // 上下に払うのは、フレーズの終わりと強い音。速い連打の途中には入れない
     const rest = (big[i + 1] ? big[i + 1].t : 1e9) - o.end;
-    if (!o.flick && (rest >= 0.45 || (last.accent && rest >= 0.24) || (out.length % 7 === 6 && rest >= 0.3)))
+    if (!o.flick && o.end - flickAt >= 1.2 && (rest >= 0.45 || (last.accent && rest >= 0.24) || (out.length % 7 === 6 && rest >= 0.3)))
       o.flick = i > 0 && n.x < big[i - 1].x - 0.12 && rest >= 0.45 ? "down" : "up";
+    if (o.flick) flickAt = o.end;
+    if (o.type === "hold") holdEnd = o.end;
     out.push(o);
   }
   return out;
@@ -248,7 +251,9 @@ async function analyse(buf, progress) {
   let phase = 0, best2 = 0;
   for (let o = 0; o < beat; o++) { let v = 0; for (let x = o; x < count; x += beat) v += on[Math.floor(x)]; if (v > best2) { best2 = v; phase = o; } }
   for (const p of peaks) { const q = (p.f - phase) / beat, near = k => Math.abs(q * k - Math.round(q * k)) / k * beat / fps < 0.06; p.grid = near(1) ? 4 : near(2) ? 2 : 1; }
-  return { peaks, loud, energy, per: rate / HOP, end: buf.duration };
+  const beats = [];
+  for (let x = phase; x < count; x += beat) beats.push((x * HOP + N / 2) / rate);
+  return { peaks, loud, energy, per: rate / HOP, end: buf.duration, beats };
 }
 function fileChart(an, hard) {
   const gap = 0.44 - 0.3 * hard, speed = SPEED(hard), picked = [], chorus = findChorus(an);
@@ -294,7 +299,7 @@ function fileChart(an, hard) {
       notes.push({ t, x, big: false });
     }
   });
-  return { notes, tones: [], step: 0, end: an.end + 1.2, chorus };
+  return { notes, tones: [], step: 0, end: an.end + 1.2, chorus, beats: an.beats };
 }
 
 // ---- サビ。音の大きさ、多さ、高さがそろって上がる所を探す ----
@@ -355,10 +360,12 @@ function parseMidi(data) {
   for (const n of notes) n.grid = n.tick % div === 0 ? 4 : n.tick % (div / 2) === 0 ? 2 : 1;
   const lead = sec(notes[0].tick) - 1;      // 初めの長い無音は詰める
   for (const n of notes) { n.t = sec(n.tick) - Math.max(0, lead); n.len = Math.max(0.05, sec(n.off) - sec(n.tick)); }
-  return { notes, names };
+  const beats = [];
+  for (let k = 0; k < 4000; k++) { const t = sec(k * div) - Math.max(0, lead); if (t > notes[notes.length - 1].t + 4) break; beats.push(t); }
+  return { notes, names, beats };
 }
 // 歌や主旋律らしいパート (トラックと チャンネルの組) を選ぶ。そこが休みの所は、ほかの音で埋める
-function midiAnalysis({ notes, names }) {
+function midiAnalysis({ notes, names, beats }) {
   const parts = new Map();
   for (const n of notes) if (n.ch !== 9) { const k = n.track * 16 + n.ch; (parts.get(k) || parts.set(k, []).get(k)).push(n); }
   let melody = [], top = -1;
@@ -380,7 +387,7 @@ function midiAnalysis({ notes, names }) {
   peaks.sort((a, c) => a.t - c.t);
   const end = notes.reduce((a, n) => Math.max(a, n.t + Math.min(n.len, 4)), 0) + 0.5, energy = Array(Math.ceil(end)).fill(0);
   for (const n of notes) energy[Math.floor(n.t)] += n.vel;
-  return { peaks, energy, end };
+  return { peaks, energy, end, beats };
 }
 // MIDI の 1 音を鳴らす
 function play1(n, t) {
@@ -810,6 +817,12 @@ function play(dt) {
   const line = g.createLinearGradient(0, 0, W, 0);
   line.addColorStop(0, "transparent"); line.addColorStop(0.2, P.a); line.addColorStop(0.8, P.b); line.addColorStop(1, "transparent");
   g.fillStyle = line; g.globalAlpha = 0.25 + 0.35 * glow; g.fillRect(0, ly - 6, W, 12); g.globalAlpha = 1; g.fillRect(0, ly - 1, W, 2);
+  // 拍の線。4 拍ごと (小節の頭) は濃く
+  (P.c.beats || []).forEach((b, i) => {
+    if (b < t || b > t + ahead) return;
+    g.fillStyle = i % 4 ? "rgba(255,255,255,.13)" : "rgba(255,255,255,.38)";
+    g.fillRect(0, Y(b) - (i % 4 ? 0.5 : 1), W, i % 4 ? 1 : 2);
+  });
   // 列の仕切りと、触っている列の光
   g.fillStyle = "rgba(255,255,255,.1)"; for (let i = 1; i < 4; i++) g.fillRect(i * lw - 0.5, 0, 1, ly);
   for (const f of touches.values()) {
@@ -825,10 +838,13 @@ function play(dt) {
     P.flash[i] -= dt * 5;
   }
   g.globalCompositeOperation = "source-over";
-  const bar = (x, y, color, w = lw - 12, h = 18) => {
-    g.fillStyle = color; g.globalAlpha = 0.28; g.beginPath(); g.roundRect(x - w / 2 - 4, y - h / 2 - 4, w + 8, h + 8, h); g.fill();
-    g.globalAlpha = 1; g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, 7); g.fill();
-    g.fillStyle = "#fff"; g.beginPath(); g.roundRect(x - w / 2 + 8, y - 2, w - 16, 4, 2); g.fill();
+  const bar = (x, y, color, w = lw - 14, h = 22, size = 1) => {
+    w *= size; h *= size;
+    const shine = g.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+    shine.addColorStop(0, "#fff"); shine.addColorStop(0.45, color); shine.addColorStop(1, color);
+    g.fillStyle = shine; g.strokeStyle = "#fff"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(x - w / 2, y); g.lineTo(x - w / 2 + h / 2, y - h / 2); g.lineTo(x + w / 2 - h / 2, y - h / 2); g.lineTo(x + w / 2, y); g.lineTo(x + w / 2 - h / 2, y + h / 2); g.lineTo(x - w / 2 + h / 2, y + h / 2); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = "rgba(10,8,30,.35)"; g.beginPath(); g.moveTo(x - 7 * size, y); g.lineTo(x, y - 5 * size); g.lineTo(x + 7 * size, y); g.lineTo(x, y + 5 * size); g.closePath(); g.fill();
   };
   const arrow = (x, y, dir) => {      // ▲▼: この向きに払う
     const d = dir === "up" ? -1 : 1, cy = y - 30;
@@ -851,9 +867,10 @@ function play(dt) {
       g.globalAlpha = n.state === 1 ? 0.55 : 0.32; g.fillStyle = color; g.beginPath(); g.moveTo(x - k, y); g.lineTo(x + k, y); g.lineTo(ex + k, Math.min(ey, y)); g.lineTo(ex - k, Math.min(ey, y)); g.fill();
       g.globalAlpha = 0.85; g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); g.moveTo(x - k, y); g.lineTo(ex - k, Math.min(ey, y)); g.moveTo(x + k, y); g.lineTo(ex + k, Math.min(ey, y)); g.stroke();
       g.globalAlpha = 1;
-      bar(ex, ey, color, lw * 0.62, 10);
+      bar(ex, ey, color, lw * 0.62, 14);
     }
-    bar(x, y, color);
+    // 線に近づくと、少し小さくなる (叩く瞬間に 8 割)
+    bar(x, y, color, lw - 14, 22, 1 - 0.2 * Math.min(1, Math.max(0, 1 - (n.t - t) / 0.35)));
     if (n.type === "slide") {
       const d = n.to > n.lane ? 1 : -1;
       g.globalAlpha = 0.35; g.fillStyle = color; g.fillRect(Math.min(x, x + d * lw), y - 6, lw, 12); g.globalAlpha = 1;
