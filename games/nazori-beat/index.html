@@ -180,22 +180,21 @@ function harder(out, big, level, beat, least) {
 
 // 滑らか: 指を置いたまま列を滑る。8 拍ごとに「1 本で滑る → 片手で伸ばして反対の手 → 両手で滑る」と変わる
 function smooth(big, level, beat) {
-  const hard = level >= 0.5, step = hard ? Math.max(0.36, beat * 0.9) : Math.max(0.62, beat * 1.8), span = beat * 8;
+  const hard = level >= 0.5, step = hard ? Math.max(0.29, beat * 0.72) : Math.max(0.5, beat * 1.4), span = beat * 8;
   const pts = [];
   for (const n of big) if (!pts.length || n.t - pts[pts.length - 1].t >= step - 0.02) pts.push(n);
   const out = [], tail = {};      // tail: 左手・右手それぞれの、直前の光
   const near = x => Math.max(-1, Math.min(1, x));
   const put = (hand, t, lane, slide = true, end = t, type = "tap") => {
     const o = { t, end, lane, to: lane, type, flick: null, state: 0 }, prev = tail[hand];
-    if (slide && prev && t - prev.end < Math.max(1.2, step * 2.2) && Math.abs(lane - prev.to) <= 1) o.chain = prev;
+    if (slide && prev && t - prev.end < Math.max(1.2, step * 2.6) && t - prev.end >= 0.08 * Math.abs(lane - prev.to)) o.chain = prev;
     out.push(o); tail[hand] = o; return o;
   };
   let part = -1, kind = 0, from = 0, count = 0, lane = 1, side = 0;
   for (const n of pts) {
     const now = Math.floor((n.t - pts[0].t) / span);
     if (now !== part) {
-      part = now; from = count = 0; kind = [0, 1, 0, 2][part % 4];
-      if (!hard && kind === 2 && part % 8 !== 7) kind = 0;
+      part = now; from = count = 0; kind = hard ? [0, 1, 2, 0, 2, 1][part % 6] : [0, 1, 0, 2][part % 4];
       if (kind === 1) {      // 伸ばす手は、左右を交互に
         side = 1 - side; const hand = side ? "R" : "L", other = side ? "L" : "R";
         const end = Math.min(pts[0].t + (part + 1) * span - step, pts[pts.length - 1].t);
@@ -203,17 +202,20 @@ function smooth(big, level, beat) {
       }
     }
     count++;
-    if (kind === 0) {      // 旋律に沿って、隣の列へ滑る
-      lane = Math.max(0, Math.min(3, lane + near(n.lane - lane)));
+    if (kind === 0) {      // 旋律の向きに、2 列以上大きく滑る。端から端へ跳ぶこともある
+      const prev = tail.main, roomy = prev && n.t - prev.end > step * 1.3;
+      let dir = Math.sign(n.lane - lane) || (lane < 2 ? 1 : -1);
+      if (lane + dir < 0 || lane + dir > 3 || (lane + 2 * dir < 0 || lane + 2 * dir > 3) && count % 4) dir = -dir;
+      lane = Math.max(0, Math.min(3, lane + dir * (roomy || count % 7 === 0 ? 3 : 2)));
       put("main", n.t, lane);
-    } else if (kind === 1) {      // 反対の手: 滑らせて、3 つに 1 つは叩き直す
+    } else if (kind === 1) {      // 反対の手: 残りの 3 列を大きく行き来し、4 つに 1 つは叩き直す
       if (n.t > from + 0.01) continue;
-      const hand = side ? "L" : "R", base = side ? 0 : 2;
-      lane = base + (n.lane & 1);
-      put(hand, n.t, lane, count % 3 !== 0);
+      const hand = side ? "L" : "R", order = side ? [2, 0, 2, 1, 0] : [1, 3, 1, 2, 3];
+      lane = order[count % 5];
+      put(hand, n.t, lane, count % 4 !== 0);
     } else {      // 両手: 2 つずつ、開いたり閉じたり
-      if (count % 2 === 0 && step < 0.5) continue;
-      const k = Math.floor(count / 4) % 2, left = k, right = part % 8 < 4 ? 3 - k : 2 + k;
+      if (count % 2 === 0 && !hard) continue;
+      const k = Math.floor(count / (hard ? 1 : 4)) % 2, left = k, right = part % 8 < 4 ? 3 - k : 2 + k;
       put("L", n.t, left); put("R", n.t, right).pair = out[out.length - 2];
       lane = right;
     }
@@ -988,6 +990,16 @@ function play(dt) {
     if (!n.pair || n.state || n.pair.state) continue;
     g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 4; g.beginPath(); g.moveTo(laneX(n.pair.lane), Y(n.t)); g.lineTo(laneX(n.lane), Y(n.t)); g.stroke();
   }
+  // つながりの道は、先の光が画面に入る前から描く
+  for (let i = P.next; i < N.length && N[i].t - t < ahead + 4; i++) {
+    const n = N[i];
+    if (!n.chain || n.state !== 0 || n.chain.end - t >= ahead) continue;
+    let x = laneX(n.lane), y = Y(n.t), px = laneX(n.chain.to), py = Y(n.chain.end);
+    if (py > ly && py > y) { const k = Math.min(1, (py - ly) / (py - y)); px += (x - px) * k; py += (y - py) * k; }
+    if (mode === "smooth" && n.chain.end <= t && n.t > t) { g.fillStyle = "#fff"; g.beginPath(); g.arc(px, Math.min(ly, py), 11, 0, 7); g.fill(); }      // 指を置く位置
+    g.strokeStyle = colors.hold; g.globalAlpha = 0.35; g.lineWidth = lw * 0.4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
+    g.globalAlpha = 0.9; g.lineWidth = 3; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
+  }
   for (let i = P.next; i < N.length && N[i].t - t < ahead; i++) {
     const n = N[i];
     if (n.state === 2) continue;
@@ -997,13 +1009,6 @@ function play(dt) {
     if (n.state === 1) {      // 押している間は、頭が線に残る
       const q = n.end > n.t ? Math.min(1, Math.max(0, (t - n.t) / (n.end - n.t))) : 0;
       x += (ex - x) * q; y = ly;
-    }
-    if (n.chain && n.state === 0) {      // 前の長押しの終わりから、指を滑らせる道
-      let px = laneX(n.chain.to), py = Y(n.chain.end);
-      if (py > ly && py > y) { const k = Math.min(1, (py - ly) / (py - y)); px += (x - px) * k; py += (y - py) * k; }
-      if (mode === "smooth" && n.chain.end <= t && n.t > t) { g.fillStyle = "#fff"; g.beginPath(); g.arc(px, Math.min(ly, py), 11, 0, 7); g.fill(); }      // 指を置く位置
-      g.strokeStyle = colors.hold; g.globalAlpha = 0.35; g.lineWidth = lw * 0.4; g.lineCap = "round"; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
-      g.globalAlpha = 0.9; g.lineWidth = 3; g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
     }
     if (n.end > n.t) {
       const k = lw * 0.3;
