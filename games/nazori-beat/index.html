@@ -529,16 +529,26 @@ function item(title, sub, act) {
   b.type = "button"; b.append(n, a); b.disabled = busy; b.onclick = act;
   return b;
 }
+// おすすめ: BitMidi にあるボカロの MIDI [番号, 題, 曲のページ]
+const PICKS = [
+  [55291, "千本桜", "hatsune-miku-senbonzakura-mid"], [55292, "Tell Your World", "hatsune-miku-tell-your-world-mid"],
+  [108293, "メルト", "vocaloid-melt-mid"], [108292, "マトリョシカ", "vocaloid-matryoshka-mid"],
+  [108297, "ローリンガール（ピアノ）", "vocaloid-rolling-girl-marasy8-ver-mid"], [108287, "カゲロウデイズ", "vocaloid-kagerou-days-mid"],
+  [108284, "悪ノ娘", "vocaloid-daughter-of-evil-mid"], [108299, "悪ノ召使", "vocaloid-servant-of-evil-mid"],
+  [108286, "Just Be Friends", "vocaloid-just-be-friends-mid"], [108290, "恋は戦争", "vocaloid-love-is-war-mid"],
+];
+function midiItem(id, title, page, file = "/uploads/" + id + ".mid") {
+  return item(title, "MIDI", () => load(title, "m:" + id, download(new URL(file, BITMIDI).href),
+    { from: "MIDI（BitMidi）", links: [[new URL(page, BITMIDI).href, "BitMidi の曲のページ"]] }));
+}
+const picks = () => [note("おすすめ（ボカロ）"), ...PICKS.map(p => midiItem(p[0], p[1], "/" + p[2]))];
 async function midiFound(q) {
   if (!q) return [];
   const d = await (await fetch(BITMIDI + "/api/midi/search?page=0&q=" + encodeURIComponent(q))).json();
   // 関係の薄い曲も返ってくるので、題に言葉が全部入る物だけ
   const words = q.toLowerCase().split(/\s+/);
-  return d.result.results.filter(m => words.every(w => m.name.toLowerCase().includes(w))).slice(0, 10).map(m => {
-    const title = m.name.replace(/\.midi?$/i, "");
-    return item(title, "MIDI", () => load(title, "m:" + m.id, download(new URL(m.downloadUrl, BITMIDI).href),
-      { from: "MIDI（BitMidi）", links: [[new URL(m.url, BITMIDI).href, "BitMidi の曲のページ"]] }));
-  });
+  return d.result.results.filter(m => words.every(w => m.name.toLowerCase().includes(w))).slice(0, 10)
+    .map(m => midiItem(m.id, m.name.replace(/\.midi?$/i, ""), m.url, m.downloadUrl));
 }
 async function jamendoFound(q) {
   const d = await (await fetch(JAMENDO + (q ? "&search=" + encodeURIComponent(q) : "&order=popularity_week"))).json();
@@ -551,7 +561,7 @@ async function search(q) {
   $("list").replaceChildren(note("探しています…"));
   const got = await Promise.allSettled([midiFound(q), jamendoFound(q)]);
   if (mineNo !== asked) return;
-  const out = [];
+  const out = q ? [] : picks();
   ["MIDI（ゲーム音・有名な曲向き）", "Jamendo（作者が公開している曲）"].forEach((head, i) => {
     const v = got[i].value;
     if (v?.length) out.push(note(head), ...v);
@@ -559,6 +569,7 @@ async function search(q) {
   if (got.some(g => g.status === "rejected")) out.push(note("つながらない所がありました。電波を確かめて、もう一度押してください"));
   $("list").replaceChildren(...(out.length ? out : [note("見つかりませんでした。英語かローマ字で試してください（例: senbonzakura）")]));
 }
+$("list").replaceChildren(...picks());
 $("find").onsubmit = e => { e.preventDefault(); $("q").blur(); search($("q").value.trim()); };
 $("again").onclick = () => start(P.song, P.hard);
 $("back").onclick = quit;
